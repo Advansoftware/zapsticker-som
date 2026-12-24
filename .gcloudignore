@@ -19,6 +19,7 @@ photo-*
 Advansoftware/
 android/
 dist/
+releases/
 *.apk
 *.idsig
 *.jks

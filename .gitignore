@@ -8,6 +8,7 @@ Advansoftware/
 android/build/
 dist/
 *.apk
+!releases/*.apk
 *.idsig
 *.jks
 *.keystore
