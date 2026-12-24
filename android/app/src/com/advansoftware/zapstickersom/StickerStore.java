@@ -25,9 +25,8 @@ import java.util.Locale;
  * Zero network code: stores WebP stickers, Opus/M4A sound files, tray icons, and packs.json
  * atomically under filesDir/sticker_packs/<dirName>/.
  *
- * Uses automatic WhatsApp-facing `identifier` rotation (`<dirName>_r<revision>`) whenever
- * modifying or re-pushing a pack that is already cached by WhatsApp, bypassing WhatsApp
- * 2.25.9.78+'s permanent cache so new stickers ALWAYS appear immediately!
+ * Pack identifiers are permanently immutable once created so WhatsApp updates the exact same
+ * pack in-place via incremented `image_data_version` instead of creating duplicate packs.
  */
 final class StickerStore {
     static final int MAX_PACKS = 10;
@@ -79,7 +78,7 @@ final class StickerStore {
     }
 
     static final class PackRecord {
-        String identifier; // WhatsApp-facing ID (rotates when already cached by WhatsApp)
+        String identifier; // Immutable WhatsApp-facing pack ID
         final String dirName; // Stable on-disk folder name under filesDir/sticker_packs/
         int revision;
         String name;
@@ -150,15 +149,15 @@ final class StickerStore {
         final int userCount;
         final int totalServedCount;
         final String imageDataVersion;
-        final boolean rotatedId;
+        final boolean alreadyWhitelisted;
 
-        AddResult(String packId, String packName, int userCount, int totalServedCount, String imageDataVersion, boolean rotatedId) {
+        AddResult(String packId, String packName, int userCount, int totalServedCount, String imageDataVersion, boolean alreadyWhitelisted) {
             this.packId = packId;
             this.packName = packName;
             this.userCount = userCount;
             this.totalServedCount = totalServedCount;
             this.imageDataVersion = imageDataVersion;
-            this.rotatedId = rotatedId;
+            this.alreadyWhitelisted = alreadyWhitelisted;
         }
     }
 
@@ -218,6 +217,14 @@ final class StickerStore {
         if (!isSafeSegment(packId)) return null;
         for (PackRecord pr : loadPacks(context)) {
             if (packId.equals(pr.identifier) || packId.equals(pr.dirName)) return pr;
+        }
+        return null;
+    }
+
+    static PackRecord findPackByIdentifier(Context context, String identifier) {
+        if (!isSafeSegment(identifier)) return null;
+        for (PackRecord pr : loadPacks(context)) {
+            if (identifier.equals(pr.identifier)) return pr;
         }
         return null;
     }
@@ -312,7 +319,8 @@ final class StickerStore {
 
     static File resolveAssetFile(Context context, String packId, String fileName) {
         if (!isSafeSegment(packId) || !isSafeSegment(fileName)) return null;
-        PackRecord pr = findPack(context, packId);
+        PackRecord pr = findPackByIdentifier(context, packId);
+        if (pr == null) pr = findPack(context, packId);
         String folder = pr != null ? pr.dirName : packId;
         if (!isSafeSegment(folder)) return null;
 
@@ -327,19 +335,6 @@ final class StickerStore {
         }
         if (!target.exists() || !target.isFile()) return null;
         return target;
-    }
-
-    /**
-     * Rotates a pack's WhatsApp-facing identifier if WhatsApp already cached the previous ID.
-     * Leaves all sticker files intact in `dirName` with zero file copying.
-     */
-    private static boolean rotateIdIfWhitelisted(Context context, PackRecord pack) {
-        if (WhitelistCheck.isWhitelistedInAnyInstalled(context, pack.identifier)) {
-            pack.revision = Math.max(1, pack.revision) + 1;
-            pack.identifier = pack.dirName + "_r" + pack.revision;
-            return true;
-        }
-        return false;
     }
 
     static AddResult addStickerFromLocalFiles(
@@ -403,7 +398,7 @@ final class StickerStore {
                 pack = packs.get(0);
             }
 
-            boolean rotated = false;
+            boolean alreadyWhitelisted = false;
             if (pack == null) {
                 int nextNum = packs.size() + 1;
                 String baseDir = "zapsticker_som_" + nextNum;
@@ -417,7 +412,7 @@ final class StickerStore {
                         StickerRecord removed = pack.userStickers.remove(pack.userStickers.size() - 1);
                         deleteStickerFiles(getPackDir(context, pack.dirName), removed);
                     }
-                    rotated = rotateIdIfWhitelisted(context, pack);
+                    alreadyWhitelisted = WhitelistCheck.isWhitelistedInAnyInstalled(context, pack.identifier);
                 } else {
                     String displayPackName = cleanPackName;
                     if (displayPackName.equals("ZapSticker Som") && nextNum > 1) {
@@ -429,7 +424,7 @@ final class StickerStore {
             } else {
                 packs.remove(pack);
                 packs.add(0, pack);
-                rotated = rotateIdIfWhitelisted(context, pack);
+                alreadyWhitelisted = WhitelistCheck.isWhitelistedInAnyInstalled(context, pack.identifier);
             }
 
             File packDir = getPackDir(context, pack.dirName);
@@ -470,13 +465,13 @@ final class StickerStore {
             savePacks(context, packs);
 
             int totalServed = getEffectiveStickersForPack(pack).size();
-            return new AddResult(pack.identifier, pack.name, pack.userStickers.size(), totalServed, pack.imageDataVersion, rotated);
+            return new AddResult(pack.identifier, pack.name, pack.userStickers.size(), totalServed, pack.imageDataVersion, alreadyWhitelisted);
         }
     }
 
     /**
-     * Prepares an existing pack for immediate WhatsApp import/refresh.
-     * Rotates its WhatsApp-facing ID if the previous ID is already cached in WhatsApp.
+     * Prepares an existing pack for immediate WhatsApp import or in-place refresh.
+     * Keeps `identifier` permanently immutable and bumps `image_data_version`.
      */
     static AddResult preparePackForWhatsAppPush(Context context, String packId) throws Exception {
         synchronized (LOCK) {
@@ -487,13 +482,11 @@ final class StickerStore {
                 File packDir = getPackDir(context, pack.dirName);
                 ensureBundledDefaults(context, packDir);
 
-                boolean rotated = rotateIdIfWhitelisted(context, pack);
-                if (rotated) {
-                    pack.imageDataVersion = bumpVersion(pack.imageDataVersion);
-                    savePacks(context, packs);
-                }
+                boolean alreadyWhitelisted = WhitelistCheck.isWhitelistedInAnyInstalled(context, pack.identifier);
+                pack.imageDataVersion = bumpVersion(pack.imageDataVersion);
+                savePacks(context, packs);
                 int totalServed = getEffectiveStickersForPack(pack).size();
-                return new AddResult(pack.identifier, pack.name, pack.userStickers.size(), totalServed, pack.imageDataVersion, rotated);
+                return new AddResult(pack.identifier, pack.name, pack.userStickers.size(), totalServed, pack.imageDataVersion, alreadyWhitelisted);
             }
             return null;
         }
@@ -550,7 +543,6 @@ final class StickerStore {
                     deleteRecursive(packDir);
                     pIt.remove();
                 } else {
-                    rotateIdIfWhitelisted(context, p);
                     p.imageDataVersion = bumpVersion(p.imageDataVersion);
                 }
 
@@ -592,7 +584,7 @@ final class StickerStore {
 
     private static String bumpVersion(String current) {
         try {
-            return String.valueOf(Integer.parseInt(current) + 1);
+            return String.valueOf(Long.parseLong(current) + 1L);
         } catch (Exception ignored) {
             return String.valueOf(System.currentTimeMillis() / 1000L);
         }

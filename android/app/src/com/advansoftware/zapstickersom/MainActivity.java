@@ -45,11 +45,11 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 /**
- * 100% offline Android host for ZapSticker Som v3.0.0:
+ * 100% offline Android host for ZapSticker Som v3.0.1:
  * - Zero internet / zero cloud backend required
  * - Native video/audio pickers, camera capture & MediaRecorder AAC mic dubbing
  * - Serves bundled UI, local working video/filmstrip, draft outputs & saved packs over virtual HTTPS origin
- * - Automatic pack ID rotation bypasses WhatsApp 2.25.9.78+'s permanent cache so new stickers appear immediately
+ * - Keeps pack identifiers immutable and bumps image_data_version so WhatsApp updates packs in-place without duplicating
  */
 public class MainActivity extends Activity {
     private static final String APP_HOST = "app.zapstickersom.local";
@@ -74,7 +74,7 @@ public class MainActivity extends Activity {
     private String lastPackId = "";
     private String lastPackName = "";
     private int lastUserCount = 0;
-    private boolean lastWasUpdate = false;
+    private boolean lastWasAlreadyWhitelisted = false;
 
     @SuppressLint("SetJavaScriptEnabled")
     @Override
@@ -119,7 +119,7 @@ public class MainActivity extends Activity {
         settings.setAllowContentAccess(true);
         settings.setCacheMode(WebSettings.LOAD_NO_CACHE);
         settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
-        settings.setUserAgentString(settings.getUserAgentString() + " ZapStickerSomApp/3.0");
+        settings.setUserAgentString(settings.getUserAgentString() + " ZapStickerSomApp/3.0.1");
 
         webView.addJavascriptInterface(new AndroidStickerBridge(), "AndroidStickerBridge");
 
@@ -461,13 +461,13 @@ public class MainActivity extends Activity {
                 res.put("packId", lastPackId);
                 res.put("packName", lastPackName);
                 res.put("userCount", lastUserCount);
-                res.put("updated", lastWasUpdate);
+                res.put("updatedInPlace", lastWasAlreadyWhitelisted);
 
                 if (resultCode == Activity.RESULT_OK) {
                     res.put("ok", true);
                     res.put("added", true);
-                    if (lastWasUpdate) {
-                        res.put("message", "Pack \"" + lastPackName + "\" atualizado no WhatsApp com suas " + lastUserCount + " figurinhas! (Se o pack antigo ainda aparecer na barra do WhatsApp, toque nos 3 pontinhos dele para remover.)");
+                    if (lastWasAlreadyWhitelisted) {
+                        res.put("message", "Pack \"" + lastPackName + "\" atualizado no WhatsApp com suas " + lastUserCount + " figurinhas (mesmo pack, sem duplicar)!");
                     } else {
                         res.put("message", "Pack adicionado ao WhatsApp! Abra a aba de figurinhas e toque no ícone do ZapSticker Som.");
                     }
@@ -476,6 +476,11 @@ public class MainActivity extends Activity {
                     if (validationError != null && !validationError.isEmpty()) {
                         res.put("ok", false);
                         res.put("error", "WhatsApp recusou o pack: " + validationError);
+                    } else if (lastWasAlreadyWhitelisted) {
+                        // WhatsApp queried the updated image_data_version and returned RESULT_CANCELED with no error ("Este pacote já foi adicionado")
+                        res.put("ok", true);
+                        res.put("added", false);
+                        res.put("message", "Pack \"" + lastPackName + "\" atualizado no mesmo pack (sem duplicar — " + lastUserCount + " figurinhas)! Abra o WhatsApp. Se a figurinha nova não aparecer na hora, toque em \"Gerenciar\" nas figurinhas e volte.");
                     } else {
                         res.put("ok", false);
                         res.put("cancelled", true);
@@ -580,6 +585,7 @@ public class MainActivity extends Activity {
         try {
             getContentResolver().notifyChange(StickerContentProvider.buildMetadataUri(), null);
             if (packId != null && !packId.isEmpty()) {
+                getContentResolver().notifyChange(StickerContentProvider.buildSingleMetadataUri(packId), null);
                 getContentResolver().notifyChange(StickerContentProvider.buildStickersUri(packId), null);
             }
         } catch (Exception ignored) {}
@@ -774,7 +780,7 @@ public class MainActivity extends Activity {
                 for (StickerStore.PackRecord p : allPacks) totalStickers += p.userStickers.size();
 
                 JSONObject o = new JSONObject();
-                o.put("appVersion", "3.0.0");
+                o.put("appVersion", "3.0.1");
                 o.put("offlineEngine", true);
                 o.put("whatsappInstalled", hasConsumer || hasSmb);
                 o.put("whatsappConsumer", hasConsumer);
@@ -824,7 +830,7 @@ public class MainActivity extends Activity {
                     lastPackId = added.packId;
                     lastPackName = added.packName;
                     lastUserCount = added.userCount;
-                    lastWasUpdate = added.rotatedId;
+                    lastWasAlreadyWhitelisted = added.alreadyWhitelisted;
 
                     emitPacksUpdatedToJs();
                     mainHandler.post(() -> launchWhatsAppIntent(added));
@@ -855,7 +861,7 @@ public class MainActivity extends Activity {
                     lastPackId = res.packId;
                     lastPackName = res.packName;
                     lastUserCount = res.userCount;
-                    lastWasUpdate = res.rotatedId;
+                    lastWasAlreadyWhitelisted = res.alreadyWhitelisted;
                     emitPacksUpdatedToJs();
                     mainHandler.post(() -> launchWhatsAppIntent(res));
                 } catch (Exception e) {
@@ -937,20 +943,32 @@ public class MainActivity extends Activity {
         intent.putExtra("sticker_pack_authority", StickerContentProvider.AUTHORITY);
         intent.putExtra("sticker_pack_name", added.packName);
 
-        boolean consumerHas = !hasConsumer || WhitelistCheck.isStickerPackWhitelistedInConsumer(this, added.packId);
-        boolean smbHas = !hasSmb || WhitelistCheck.isStickerPackWhitelistedInSmb(this, added.packId);
+        boolean consumerHas = hasConsumer && WhitelistCheck.isStickerPackWhitelistedInConsumer(this, added.packId);
+        boolean smbHas = hasSmb && WhitelistCheck.isStickerPackWhitelistedInSmb(this, added.packId);
 
         try {
-            if (hasConsumer && !consumerHas && hasSmb && !smbHas) {
-                startActivityForResult(Intent.createChooser(intent, "Adicionar ao WhatsApp"), REQ_ADD_PACK);
-            } else if (hasConsumer && !consumerHas) {
+            if (hasConsumer && !hasSmb) {
+                lastWasAlreadyWhitelisted = consumerHas;
                 intent.setPackage(WhitelistCheck.CONSUMER_WHATSAPP_PACKAGE_NAME);
                 startActivityForResult(intent, REQ_ADD_PACK);
-            } else if (hasSmb && !smbHas) {
+            } else if (!hasConsumer && hasSmb) {
+                lastWasAlreadyWhitelisted = smbHas;
+                intent.setPackage(WhitelistCheck.SMB_WHATSAPP_PACKAGE_NAME);
+                startActivityForResult(intent, REQ_ADD_PACK);
+            } else if (!consumerHas && smbHas) {
+                lastWasAlreadyWhitelisted = false;
+                intent.setPackage(WhitelistCheck.CONSUMER_WHATSAPP_PACKAGE_NAME);
+                startActivityForResult(intent, REQ_ADD_PACK);
+            } else if (consumerHas && !smbHas) {
+                lastWasAlreadyWhitelisted = false;
                 intent.setPackage(WhitelistCheck.SMB_WHATSAPP_PACKAGE_NAME);
                 startActivityForResult(intent, REQ_ADD_PACK);
             } else {
-                startActivityForResult(Intent.createChooser(intent, "Adicionar ao WhatsApp"), REQ_ADD_PACK);
+                lastWasAlreadyWhitelisted = consumerHas && smbHas;
+                startActivityForResult(
+                        Intent.createChooser(intent, lastWasAlreadyWhitelisted ? "Atualizar no WhatsApp" : "Adicionar ao WhatsApp"),
+                        REQ_ADD_PACK
+                );
             }
         } catch (ActivityNotFoundException e) {
             try {

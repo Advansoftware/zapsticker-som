@@ -4,7 +4,7 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 APP_DIR="${ROOT_DIR}/android/app"
 BUILD_DIR="${ROOT_DIR}/android/build"
-OUT_APK="${ROOT_DIR}/dist/ZapStickerSom-v3.0.0.apk"
+OUT_APK="${ROOT_DIR}/dist/ZapStickerSom-v3.0.1.apk"
 
 SDK_DIR="/opt/android-sdk"
 BUILD_TOOLS="${SDK_DIR}/build-tools/35.0.0"
@@ -94,7 +94,7 @@ echo "=== BADGING & ZERO-INTERNET CHECK ==="
 BADGING="$("${BUILD_TOOLS}/aapt2" dump badging "${OUT_APK}")"
 echo "${BADGING}" | head -n 20
 if echo "${BADGING}" | grep -q "android.permission.INTERNET"; then
-  echo "ERROR: android.permission.INTERNET MUST NOT BE PRESENT in v3.0.0!"
+  echo "ERROR: android.permission.INTERNET MUST NOT BE PRESENT in v3.0.1!"
   exit 1
 fi
 echo "OFFLINE CHECK PASSED: android.permission.INTERNET is ABSENT!"
@@ -132,4 +132,4 @@ with zipfile.ZipFile(apk, "r") as z:
         info = z.getinfo(path)
         print(f"UI ASSET {path}: size={info.file_size}")
 EOF
-echo "ALL v3.0.0 APK CHECKS PASSED!"
+echo "ALL v3.0.1 APK CHECKS PASSED!"

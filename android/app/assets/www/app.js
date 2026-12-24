@@ -177,6 +177,7 @@
     btnCreateAnother: document.getElementById('btn-create-another'),
 
     packsSummaryText: document.getElementById('packs-summary-text'),
+    packsFeedbackBox: document.getElementById('packs-feedback-box'),
     packsEmptyState: document.getElementById('packs-empty-state'),
     packsList: document.getElementById('packs-list'),
     btnEmptyGoCreate: document.getElementById('btn-empty-go-create'),
@@ -245,6 +246,11 @@
   function switchView(viewName) {
     clearError();
     stopLocalPackAudio();
+    if (el.packsFeedbackBox) {
+      el.packsFeedbackBox.hidden = true;
+      el.packsFeedbackBox.textContent = '';
+      el.packsFeedbackBox.classList.remove('is-error');
+    }
     state.view = viewName;
 
     el.viewHome.hidden = viewName !== 'home';
@@ -563,7 +569,7 @@
       countSpan.textContent = `${pack.userCount}/${pack.maxCount}`;
       const badge = document.createElement('span');
       badge.className = `pack-badge${pack.whitelisted ? ' is-added' : ''}`;
-      badge.textContent = pack.whitelisted ? 'No WhatsApp' : 'Atualizar pendente';
+      badge.textContent = pack.whitelisted ? 'No WhatsApp' : 'Pronto p/ enviar';
       subRow.append(countSpan, badge);
       info.append(nameRow, subRow);
 
@@ -623,7 +629,7 @@
       const actions = document.createElement('div');
       actions.className = 'pack-footer-actions';
 
-      // Always allow pushing/refreshing the pack straight into WhatsApp (rotates ID automatically!)
+      // Always allow pushing/refreshing the same pack in-place without duplicating
       const pushBtn = document.createElement('button');
       pushBtn.type = 'button';
       pushBtn.className = 'btn-primary flex-1';
@@ -1104,7 +1110,7 @@
     const found = state.packs.find((p) => p.identifier === state.targetPackId || p.dirName === state.targetPackId);
     if (found) {
       el.destPackName.textContent = found.name;
-      el.destPackCount.textContent = `${found.userCount}/${found.maxCount} figurinhas${found.whitelisted ? ' · Atualiza no WhatsApp' : ''}`;
+      el.destPackCount.textContent = `${found.userCount}/${found.maxCount} figurinhas${found.whitelisted ? ' · Substitui no mesmo pack' : ''}`;
     } else {
       el.destPackName.textContent = state.targetPackName || 'ZapSticker Som';
       el.destPackCount.textContent = 'Primeiro pack · 0/30';
@@ -1203,16 +1209,28 @@
         state.targetPackName = payload.packName || state.targetPackName;
       }
       hapticSuccess();
-      el.waFeedbackBox.textContent = payload.message || 'Pack adicionado ao WhatsApp!';
+      const msg = payload.message || 'Pack adicionado ao WhatsApp!';
+      el.waFeedbackBox.textContent = msg;
       el.waFeedbackBox.classList.remove('is-error');
       el.waFeedbackBox.hidden = false;
       el.btnOpenWaApp.hidden = false;
+      if (state.view === 'packs' && el.packsFeedbackBox) {
+        el.packsFeedbackBox.textContent = msg;
+        el.packsFeedbackBox.classList.remove('is-error');
+        el.packsFeedbackBox.hidden = false;
+      }
       updateDestinationLabel();
     } else {
-      el.waFeedbackBox.textContent = payload.error || 'Não foi possível adicionar ao WhatsApp.';
+      const errMsg = payload.error || 'Não foi possível adicionar ao WhatsApp.';
+      el.waFeedbackBox.textContent = errMsg;
       el.waFeedbackBox.classList.add('is-error');
       el.waFeedbackBox.hidden = false;
       el.btnOpenWaApp.hidden = true;
+      if (state.view === 'packs' && el.packsFeedbackBox) {
+        el.packsFeedbackBox.textContent = errMsg;
+        el.packsFeedbackBox.classList.add('is-error');
+        el.packsFeedbackBox.hidden = false;
+      }
     }
   };
 

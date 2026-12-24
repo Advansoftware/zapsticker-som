@@ -48,9 +48,9 @@ final class WhitelistCheck {
         boolean consumerInstalled = isWhatsAppConsumerAppInstalled(pm);
         boolean smbInstalled = isWhatsAppSmbAppInstalled(pm);
         if (!consumerInstalled && !smbInstalled) return false;
-        boolean consumerAdded = !consumerInstalled || isStickerPackWhitelistedInConsumer(context, identifier);
-        boolean smbAdded = !smbInstalled || isStickerPackWhitelistedInSmb(context, identifier);
-        return consumerAdded && smbAdded;
+        boolean consumerAdded = consumerInstalled && isStickerPackWhitelistedInConsumer(context, identifier);
+        boolean smbAdded = smbInstalled && isStickerPackWhitelistedInSmb(context, identifier);
+        return consumerAdded || smbAdded;
     }
 
     private static boolean isWhitelistedFromProvider(Context context, String identifier, String whatsappPackageName) {

@@ -1465,6 +1465,11 @@ progress:indeterminate::-webkit-progress-value {
   color: var(--danger-ink);
 }
 
+.packs-feedback {
+  margin-block-end: 14px;
+  text-align: start;
+}
+
 /* PACKS VIEW */
 .packs-header-card {
   margin-block-end: 14px;

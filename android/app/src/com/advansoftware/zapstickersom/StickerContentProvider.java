@@ -71,6 +71,15 @@ public class StickerContentProvider extends ContentProvider {
                 .build();
     }
 
+    static Uri buildSingleMetadataUri(String packId) {
+        return new Uri.Builder()
+                .scheme(ContentResolver.SCHEME_CONTENT)
+                .authority(AUTHORITY)
+                .appendPath(METADATA)
+                .appendPath(packId)
+                .build();
+    }
+
     static Uri buildStickersUri(String packId) {
         return new Uri.Builder()
                 .scheme(ContentResolver.SCHEME_CONTENT)
@@ -95,7 +104,7 @@ public class StickerContentProvider extends ContentProvider {
             return buildPackCursor(context, uri, StickerStore.loadPacks(context));
         } else if (code == METADATA_CODE_FOR_SINGLE_PACK) {
             String packId = uri.getLastPathSegment();
-            StickerStore.PackRecord pack = StickerStore.findPack(context, packId);
+            StickerStore.PackRecord pack = StickerStore.findPackByIdentifier(context, packId);
             List<StickerStore.PackRecord> single = pack != null
                     ? Collections.singletonList(pack)
                     : Collections.emptyList();
@@ -150,7 +159,7 @@ public class StickerContentProvider extends ContentProvider {
                 STICKER_FILE_ACCESSIBILITY_TEXT_IN_QUERY,
                 STICKER_SOUND_FILE_NAME_IN_QUERY
         });
-        StickerStore.PackRecord pack = StickerStore.findPack(context, packId);
+        StickerStore.PackRecord pack = StickerStore.findPackByIdentifier(context, packId);
         if (pack != null) {
             List<StickerStore.StickerRecord> stickers = StickerStore.getEffectiveStickersForPack(pack);
             for (StickerStore.StickerRecord s : stickers) {
