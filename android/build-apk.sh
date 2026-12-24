@@ -4,7 +4,7 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 APP_DIR="${ROOT_DIR}/android/app"
 BUILD_DIR="${ROOT_DIR}/android/build"
-OUT_APK="${ROOT_DIR}/public/download/zapsticker-som.apk"
+OUT_APK="${ROOT_DIR}/dist/ZapStickerSom-v2.0.0.apk"
 
 SDK_DIR="/opt/android-sdk"
 BUILD_TOOLS="${SDK_DIR}/build-tools/35.0.0"
@@ -14,7 +14,7 @@ KEYSTORE="/home/antigravity/.android/zapsticker-signing.jks"
 KEY_ALIAS="zapstickersom"
 KEY_PASS="zapsticker123"
 
-rm -rf "${BUILD_DIR}"
+rm -rf "${BUILD_DIR}" "${OUT_APK}" "${OUT_APK}.idsig"
 mkdir -p "${BUILD_DIR}/compiled" "${BUILD_DIR}/gen" "${BUILD_DIR}/classes" "${BUILD_DIR}/dex" "$(dirname "${OUT_APK}")"
 
 # 1. Create persistent signing keystore if missing
@@ -73,21 +73,56 @@ EOF
 # 7. Align on 4-byte boundaries
 "${BUILD_TOOLS}/zipalign" -f -p 4 "${BUILD_DIR}/unaligned.apk" "${BUILD_DIR}/aligned.apk"
 
-# 8. Sign with apksigner (v1 + v2 + v3 schemes)
+# 8. Sign with apksigner (v1 + v2 + v3 schemes; disable v4 .idsig sidecar)
 "${BUILD_TOOLS}/apksigner" sign \
   --ks "${KEYSTORE}" \
   --ks-key-alias "${KEY_ALIAS}" \
   --ks-pass "pass:${KEY_PASS}" \
   --key-pass "pass:${KEY_PASS}" \
+  --v4-signing-enabled false \
   --out "${OUT_APK}" \
   "${BUILD_DIR}/aligned.apk"
 
-# 9. Verify signature & manifest
+# 9. Automated verification checks
 echo "=== APK SIZE ==="
 ls -lh "${OUT_APK}"
+
 echo "=== APKSIGNER VERIFY ==="
 "${BUILD_TOOLS}/apksigner" verify --verbose "${OUT_APK}"
+
 echo "=== BADGING ==="
 "${BUILD_TOOLS}/aapt2" dump badging "${OUT_APK}" | head -n 20
+
 echo "=== MANIFEST PROVIDER & QUERIES ==="
-"${BUILD_TOOLS}/aapt2" dump xmltree --file AndroidManifest.xml "${OUT_APK}" | grep -E "package=|StickerContentProvider|com.whatsapp"
+"${BUILD_TOOLS}/aapt2" dump xmltree --file AndroidManifest.xml "${OUT_APK}" | grep -E "package=|versionCode|versionName|StickerContentProvider|com.whatsapp"
+
+echo "=== ASSET COMPRESSION & BUNDLED UI CHECK ==="
+python3 - "${OUT_APK}" <<'EOF'
+import sys, zipfile
+apk = sys.argv[1]
+with zipfile.ZipFile(apk, "r") as z:
+    names = set(z.namelist())
+    required_uncompressed = [
+        "assets/defaults/bonus_1.webp",
+        "assets/defaults/bonus_2.webp",
+        "assets/defaults/default_tray.png",
+    ]
+    for path in required_uncompressed:
+        if path not in names:
+            raise SystemExit(f"MISSING ASSET: {path}")
+        info = z.getinfo(path)
+        print(f"UNCOMPRESSED CHECK {path}: compress_type={info.compress_type}, size={info.file_size}")
+        if info.compress_type != 0:
+            raise SystemExit(f"ERROR: {path} must be uncompressed (compress_type=0)")
+    required_ui = [
+        "assets/www/index.html",
+        "assets/www/styles.css",
+        "assets/www/app.js",
+    ]
+    for path in required_ui:
+        if path not in names:
+            raise SystemExit(f"MISSING BUNDLED UI: {path}")
+        info = z.getinfo(path)
+        print(f"UI ASSET {path}: size={info.file_size}")
+EOF
+echo "ALL APK CHECKS PASSED!"

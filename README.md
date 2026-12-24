@@ -1,36 +1,42 @@
-# ZapSticker Som — Figurinhas Animadas com Áudio para WhatsApp (Web + App Android Nativo)
+# ZapSticker Som v2.0.0 — App Android (Figurinhas Animadas com Áudio para WhatsApp)
 
-Estúdio **mobile-first** com interface intuitiva (ajuste por arraste e pinça, `Cortar no quadrado` / `Mostrar inteira`, `Velocidade` `1x–1,3x`, barra verde interativa de corte até **9,5s**, progresso real de **0% a 100%** em 4 etapas e retomada automática ao voltar para a aba) + **App Android nativo (`ZapStickerSom.apk`)** que implementa o `StickerContentProvider` oficial do WhatsApp (dez/2026) com suporte à coluna `sticker_sound_file_name` (`.opus`) para adicionar figurinhas animadas com som **em 1 toque direto na aba de figurinhas do WhatsApp**!
+Aplicativo **100% focado no Android** para transformar vídeos da galeria (ou gravados na hora) em **figurinhas animadas oficiais com áudio embutido (`.webp` + `.opus`)** e adicioná-las em **1 toque direto na aba de figurinhas do WhatsApp**.
 
-## Por que existe o App Android (`ZapStickerSom.apk`)?
+> A versão web foi encerrada: o WhatsApp só permite adicionar pacotes reais com som por meio de um app Android nativo usando o `StickerContentProvider` oficial (`com.whatsapp.intent.action.ENABLE_STICKER_PACK`). O backend Node.js/FFmpeg atua exclusivamente como API *headless* de processamento de mídia para o app.
 
-Navegadores (Chrome/Safari) não têm permissão no Android para injetar pacotes na bandeja de figurinhas do WhatsApp — compartilhar um `.mp4` numa conversa faz o WhatsApp enviá-lo como vídeo comum (`0:10`). Nosso app leve (**141 KB**) usa a API oficial `com.whatsapp.intent.action.ENABLE_STICKER_PACK` + `StickerContentProvider` (`com.whatsapp.sticker.READ`) para entregar:
+## Baixar o APK (GitHub Releases)
 
-- **`.webp` animado `512×512` (≤ 500 KB)** com otimizador multi-pass automático e recorte sem travamento (`trim=start=0` + `-loop 1` + `shortest=1`);
-- **`.opus` *gapless* mono 32 kbps (≤ 256 KB, ≤ 10.000 ms)** validado byte a byte (`OggS`, `OpusHead`, `oggOpusDurationMs`);
-- **`contents.json`** oficial com `sound_file` (também disponível em `.wastickers` / `.zip`);
-- **Preenchimento automático** com 2 figurinhas animadas leves (`bonus_1.webp` / `bonus_2.webp`) enquanto o pack tem menos de 3 figurinhas próprias (requisito mínimo do WhatsApp), removidas automaticamente assim que você cria 3 ou mais.
+Baixe a versão mais recente diretamente pelo celular na página de Releases:
 
-## Como instalar o App Android
+- **[Baixar ZapSticker Som (GitHub Releases)](https://github.com/Advansoftware/zapsticker-som/releases/latest)**
 
-Baixe diretamente no celular:
-- **`https://zapsticker-som-669077701655.us-west2.run.app/download/zapsticker-som.apk`**
+## Principais recursos (v2.0.0)
 
-## Como compilar o APK do zero
+- **Interface Android nativa renovada**: visual limpo e leve (alabastro + verde-esmeralda), ícone adaptativo, barra de navegação inferior (**Criar** e **Meus Packs**), suporte ao botão voltar do sistema e feedback tátil (*haptics*).
+- **Prévia instantânea sem espera**: ao escolher o vídeo, o editor abre na hora com *filmstrip* real de 8 quadros na barra de corte enquanto o envio ocorre em segundo plano.
+- **Editor completo por gestos**: enquadramento 1:1 com arraste + pinça com dois dedos, guia 3×3 durante o ajuste, modos *Cortar no quadrado* e *Mostrar inteira*, *Zoom* (`1x–3x`), *Velocidade* (`1x–1,3x`), corte preciso até **9,5 s**.
+- **Personalização rápida**: legendas (*Meme* ou *Tarja amarela*), efeitos de voz (*Original*, *Esquilo*, *Grave*, *Estourado*), gravação de voz/áudio customizado e formatos de borda (*Suave*, *Quadrada*, *Moldura*, *Redonda*).
+- **Processamento rápido em 4 etapas (0%–100%)**: sem codificação MP4 desnecessária, com validação automática de `.webp` animado (`512×512`, `<= 500 KB`, múltiplos quadros `ANMF`) e `.opus` *gapless* (`<= 256 KB`, `<= 10.000 ms`, `OggS`/`OpusHead`).
+- **Meus Packs offline**: ouça figurinhas salvas mesmo sem internet, crie múltiplos packs, renomeie, remova figurinhas e reenvie packs ao WhatsApp quando quiser.
 
-O app Android em `android/` usa apenas APIs nativas do framework Android (sem dependências Gradle pesadas) e é compilado com `aapt2`, `javac`, `d8`, `zipalign` e `apksigner`:
+## Estrutura do projeto
+
+- `android/` — Código-fonte Android em Java (`MainActivity`, `StickerContentProvider`, `StickerStore`, `WhitelistCheck`), recursos/ícones adaptativos e interface embutida em `android/app/assets/www/`.
+- `server.js` — API *headless* Express + FFmpeg (`POST /api/upload`, `POST /api/jobs`, `GET /api/jobs/:jobId`, `GET /api/media/...`).
+
+## Como compilar o APK
+
+Requer JDK 21 e Android SDK (`build-tools/35.0.0` + `platforms/android-35`):
 
 ```bash
 bash android/build-apk.sh
 ```
 
-O APK assinado é gerado em `public/download/zapsticker-som.apk`.
+O APK assinado é gerado em `dist/ZapStickerSom-v2.0.0.apk`.
 
-## Como rodar o servidor localmente
+## Como rodar a API localmente
 
 ```bash
 npm install
 npm start
 ```
-
-O servidor iniciará em `http://localhost:8080`.

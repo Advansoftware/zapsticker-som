@@ -1,0 +1,567 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, maximum-scale=1.0, user-scalable=no">
+  <meta name="theme-color" content="#F5F7FA">
+  <title>ZapSticker Som</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 36 36'%3E%3Crect width='36' height='36' rx='10' fill='%2310B956'/%3E%3Crect x='12' y='13' width='3' height='10' rx='1.5' fill='%23fff'/%3E%3Crect x='16.5' y='9' width='3' height='18' rx='1.5' fill='%23fff'/%3E%3Crect x='21' y='12' width='3' height='12' rx='1.5' fill='%23fff'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <div id="live-announcer" class="visually-hidden" role="status" aria-live="polite" aria-atomic="true"></div>
+
+  <!-- Hidden shared audio player for offline preview of saved stickers -->
+  <audio id="local-pack-audio" preload="auto"></audio>
+
+  <!-- TOP HEADER -->
+  <header class="app-header">
+    <div class="header-inner">
+      <!-- Root tabs brand header -->
+      <div id="header-root" class="header-row">
+        <div class="brand-lockup">
+          <span class="brand-mark" aria-hidden="true">
+            <svg viewBox="0 0 36 36" width="28" height="28" fill="none">
+              <rect width="36" height="36" rx="10" fill="#10B956"/>
+              <path d="M10.5 9.5h15a3 3 0 0 1 3 3v7.5L21 27.5H10.5a3 3 0 0 1-3-3v-12a3 3 0 0 1 3-3Z" fill="#fff"/>
+              <path d="M21 27.5V22a2 2 0 0 1 2-2h5.5L21 27.5Z" fill="#D1FAE5"/>
+              <rect x="12.5" y="15" width="2.2" height="7" rx="1.1" fill="#0E9E4A"/>
+              <rect x="16.9" y="12.5" width="2.2" height="12" rx="1.1" fill="#0E9E4A"/>
+              <rect x="21.3" y="14.5" width="2.2" height="8" rx="1.1" fill="#0E9E4A"/>
+            </svg>
+          </span>
+          <span class="brand-name">ZapSticker Som</span>
+        </div>
+
+        <span id="wa-status-chip" class="wa-status-chip" title="Status do WhatsApp">
+          <span class="status-dot" aria-hidden="true"></span>
+          <span id="wa-status-text">WhatsApp pronto</span>
+        </span>
+      </div>
+
+      <!-- Subview header (Editor / Result) -->
+      <div id="header-sub" class="header-row" hidden>
+        <button type="button" id="btn-header-back" class="icon-btn" aria-label="Voltar">
+          <svg aria-hidden="true" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M15 18 9 12l6-6"/>
+          </svg>
+        </button>
+        <h1 id="subview-title" class="header-title" tabindex="-1">Ajustar figurinha</h1>
+        <button type="button" id="btn-header-packs" class="icon-btn" aria-label="Abrir Meus Packs">
+          <svg aria-hidden="true" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="3" y="4" width="18" height="16" rx="4"/>
+            <path d="M8 10h8M8 14h5"/>
+          </svg>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main class="app-main">
+    <!-- Dismissible Error Banner -->
+    <div id="error-banner" class="alert-banner" role="alert" hidden>
+      <span id="error-banner-text" class="alert-text"></span>
+      <button type="button" id="btn-dismiss-error" class="alert-close" aria-label="Fechar aviso">✕</button>
+    </div>
+
+    <!-- VIEW 1: CRIAR (HOME) -->
+    <section id="view-home" class="app-view">
+      <div class="hero-card">
+        <div class="hero-emblem" aria-hidden="true">
+          <svg viewBox="0 0 88 88" width="76" height="76" fill="none">
+            <rect x="6" y="6" width="76" height="76" rx="22" fill="#E8FBEF"/>
+            <path d="M24 22h40c4.4 0 8 3.6 8 8v21L51 72H24c-4.4 0-8-3.6-8-8V30c0-4.4 3.6-8 8-8Z" fill="#FFFFFF" stroke="#B7ECCA" stroke-width="2"/>
+            <path d="M51 72V58c0-3.9 3.1-7 7-7h14L51 72Z" fill="#C4F4D7"/>
+            <rect x="31" y="37" width="4.5" height="17" rx="2.25" fill="#10B956"/>
+            <rect x="41.75" y="30" width="4.5" height="31" rx="2.25" fill="#10B956"/>
+            <rect x="52.5" y="36" width="4.5" height="19" rx="2.25" fill="#10B956"/>
+          </svg>
+        </div>
+
+        <h1 class="hero-title">Crie figurinhas com som pro WhatsApp</h1>
+        <p class="hero-subtitle">
+          Escolha um vídeo, recorte o melhor momento de até 9,5s e envie direto para a sua aba de figurinhas com áudio embutido.
+        </p>
+
+        <div class="hero-actions">
+          <div class="btn-primary file-picker-wrap">
+            <input type="file" id="input-video-file" class="file-input-overlay" accept="video/*,video/mp4,video/quicktime,video/webm" aria-label="Escolher vídeo da galeria">
+            <svg aria-hidden="true" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+              <polyline points="17 8 12 3 7 8"/>
+              <line x1="12" y1="3" x2="12" y2="15"/>
+            </svg>
+            <span>Escolher vídeo da galeria</span>
+          </div>
+
+          <div class="secondary-row">
+            <div class="btn-secondary file-picker-wrap">
+              <input type="file" id="input-camera-file" class="file-input-overlay" accept="video/*" capture="environment" aria-label="Gravar vídeo agora">
+              <svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="m22 8-6 4 6 4V8Z"/>
+                <rect x="2" y="6" width="14" height="12" rx="2.5"/>
+              </svg>
+              <span>Gravar vídeo</span>
+            </div>
+
+            <button type="button" id="btn-load-demo" class="btn-secondary">
+              <svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <polygon points="6 4 20 12 6 20 6 4" fill="currentColor" fill-opacity="0.15"/>
+              </svg>
+              <span>Testar exemplo</span>
+            </button>
+          </div>
+        </div>
+
+        <div id="home-loading-wrap" class="inline-progress-box" hidden>
+          <div class="progress-meta-row">
+            <label for="home-loading-bar" id="home-loading-label">Preparando vídeo...</label>
+            <span id="home-loading-pct" class="tabular"></span>
+          </div>
+          <progress id="home-loading-bar" max="100"></progress>
+        </div>
+      </div>
+
+      <!-- Recent Saved Stickers Strip (shown automatically when user has saved stickers on device) -->
+      <section id="recent-section" class="recent-section" hidden>
+        <div class="section-head">
+          <h2 class="section-title">Recentes no celular</h2>
+          <button type="button" id="btn-see-all-packs" class="text-link-btn">Ver todos</button>
+        </div>
+        <div id="recent-scroller" class="recent-scroller" role="region" aria-label="Figurinhas recentes"></div>
+      </section>
+    </section>
+
+    <!-- VIEW 2: EDITOR (AJUSTAR FIGURINHA) -->
+    <section id="view-editor" class="app-view" hidden>
+      <form id="editor-form" class="editor-stack">
+        <!-- 1:1 Obsidian Stage -->
+        <div class="stage-wrapper">
+          <div id="sticker-stage" class="sticker-stage is-cover shape-rounded" aria-label="Área da figurinha. Arraste com um dedo ou faça pinça com dois dedos para enquadrar.">
+            <video id="editor-video" class="stage-video" width="512" height="512" playsinline></video>
+
+            <!-- Active-drag 3x3 framing grid -->
+            <div class="alignment-grid" aria-hidden="true">
+              <span></span><span></span><span></span>
+              <span></span><span></span><span></span>
+              <span></span><span></span><span></span>
+            </div>
+
+            <!-- Live Caption Preview -->
+            <div class="caption-layer" aria-hidden="true">
+              <div id="preview-top-text" class="live-caption style-meme"></div>
+              <div id="preview-bottom-text" class="live-caption style-meme"></div>
+            </div>
+
+            <!-- Sound toggle pill -->
+            <button type="button" id="btn-stage-sound" class="stage-pill pill-top-right" aria-pressed="true" aria-label="Ativar ou desativar som">
+              <span id="stage-sound-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                  <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" fill="currentColor" fill-opacity="0.2"/>
+                  <path d="M15.5 8.5a5 5 0 0 1 0 7"/>
+                  <path d="M19 5a9.5 9.5 0 0 1 0 14"/>
+                </svg>
+              </span>
+              <span id="stage-sound-label">Com som</span>
+            </button>
+
+            <!-- Live Zoom Multiplier Pill -->
+            <span id="stage-zoom-badge" class="stage-pill pill-top-left tabular" hidden>1,0×</span>
+
+            <!-- Auto-fading Gesture Hint -->
+            <div id="gesture-hint" class="gesture-hint" aria-hidden="true">
+              Arraste ou faça pinça para ajustar
+            </div>
+          </div>
+
+          <!-- Background Upload Status Pill -->
+          <div id="upload-sync-bar" class="sync-status-row" hidden>
+            <span id="upload-sync-dot" class="sync-dot is-busy" aria-hidden="true"></span>
+            <span id="upload-sync-text" class="tabular">Enviando vídeo em segundo plano...</span>
+          </div>
+        </div>
+
+        <!-- Editor Controls Card -->
+        <div class="panel-card">
+          <!-- Fit Mode Segmented Control -->
+          <div class="segmented cols-2" role="radiogroup" aria-label="Enquadramento">
+            <label class="seg-option">
+              <input type="radio" name="fitMode" value="cover" checked>
+              <span>Cortar no quadrado</span>
+            </label>
+            <label class="seg-option">
+              <input type="radio" name="fitMode" value="contain">
+              <span>Mostrar inteira</span>
+            </label>
+          </div>
+
+          <!-- Zoom Slider Row -->
+          <div id="zoom-row" class="control-row">
+            <label for="range-zoom" class="control-label">Zoom</label>
+            <input type="range" id="range-zoom" class="styled-slider" min="1" max="3" step="0.02" value="1">
+            <button type="button" id="btn-reset-zoom" class="chip-value tabular" title="Resetar enquadramento">1,0×</button>
+          </div>
+
+          <!-- Speed Segmented Control -->
+          <div class="control-row">
+            <span id="speed-label" class="control-label">Velocidade</span>
+            <div class="segmented cols-4 flex-1" role="radiogroup" aria-labelledby="speed-label">
+              <label class="seg-option">
+                <input type="radio" name="speed" value="1" checked>
+                <span>1x</span>
+              </label>
+              <label class="seg-option">
+                <input type="radio" name="speed" value="1.1">
+                <span>1,1x</span>
+              </label>
+              <label class="seg-option">
+                <input type="radio" name="speed" value="1.2">
+                <span>1,2x</span>
+              </label>
+              <label class="seg-option">
+                <input type="radio" name="speed" value="1.3">
+                <span>1,3x</span>
+              </label>
+            </div>
+          </div>
+
+          <!-- Play Slice Button -->
+          <div class="center-row">
+            <button type="button" id="btn-preview-slice" class="btn-preview-pill">
+              <span id="preview-slice-icon" aria-hidden="true">▶</span>
+              <span id="preview-slice-text">Ver o trecho</span>
+            </button>
+          </div>
+
+          <!-- Premium Filmstrip Trimmer -->
+          <div class="trimmer-section">
+            <div id="timeline-track" class="timeline-track" aria-label="Selecionar trecho do vídeo">
+              <canvas id="trim-filmstrip" class="trim-filmstrip" width="480" height="56" aria-hidden="true"></canvas>
+              <div id="trim-mask-left" class="trim-mask mask-left" aria-hidden="true"></div>
+              <div id="trim-mask-right" class="trim-mask mask-right" aria-hidden="true"></div>
+              <div id="trim-playhead" class="trim-playhead" aria-hidden="true"></div>
+
+              <div id="trim-window" class="trim-window">
+                <button type="button" id="trim-handle-left" class="trim-handle is-left" aria-label="Ajustar início do corte"></button>
+                <div id="trim-body" class="trim-body" aria-label="Mover posição do corte"></div>
+                <button type="button" id="trim-handle-right" class="trim-handle is-right" aria-label="Ajustar fim do corte"></button>
+              </div>
+            </div>
+
+            <div class="trim-meta-row">
+              <span id="trim-range-label" class="trim-range tabular">0:00 → 0:05</span>
+              <span id="trim-duration-pill" class="trim-dur-pill tabular">5,0 s</span>
+            </div>
+          </div>
+
+          <!-- 3-Chip Optional Customization Bar -->
+          <div class="customize-chips" role="tablist" aria-label="Personalizar figurinha">
+            <button type="button" class="tool-chip" data-tool="caption" aria-selected="false">
+              <span aria-hidden="true">Aa</span>
+              <span>Legenda</span>
+            </button>
+            <button type="button" class="tool-chip" data-tool="voice" aria-selected="false">
+              <span aria-hidden="true">🎙️</span>
+              <span>Voz</span>
+            </button>
+            <button type="button" class="tool-chip" data-tool="shape" aria-selected="false">
+              <span aria-hidden="true">⬭</span>
+              <span>Formato</span>
+            </button>
+          </div>
+
+          <!-- Drawer: Legenda -->
+          <div id="drawer-caption" class="tool-drawer" hidden>
+            <div class="field-group">
+              <label for="input-top-text">Texto em cima (opcional)</label>
+              <input type="text" id="input-top-text" class="text-input" maxlength="50" placeholder="Ex: Quando eu chego...">
+            </div>
+            <div class="field-group">
+              <label for="input-bottom-text">Texto embaixo (opcional)</label>
+              <input type="text" id="input-bottom-text" class="text-input" maxlength="55" placeholder="Ex: Sextou demais">
+            </div>
+            <div class="field-group">
+              <span class="field-label" id="text-style-label">Estilo da letra</span>
+              <div class="segmented cols-2" role="radiogroup" aria-labelledby="text-style-label">
+                <label class="seg-option">
+                  <input type="radio" name="textStyle" value="meme" checked>
+                  <span>Meme (contorno)</span>
+                </label>
+                <label class="seg-option">
+                  <input type="radio" name="textStyle" value="pill">
+                  <span>Tarja amarela</span>
+                </label>
+              </div>
+            </div>
+          </div>
+
+          <!-- Drawer: Voz -->
+          <div id="drawer-voice" class="tool-drawer" hidden>
+            <div class="field-group">
+              <span class="field-label" id="voice-fx-label">Efeito no áudio</span>
+              <div class="segmented cols-4" role="radiogroup" aria-labelledby="voice-fx-label">
+                <label class="seg-option">
+                  <input type="radio" name="voiceEffect" value="normal" checked>
+                  <span>Original</span>
+                </label>
+                <label class="seg-option">
+                  <input type="radio" name="voiceEffect" value="chipmunk">
+                  <span>Esquilo</span>
+                </label>
+                <label class="seg-option">
+                  <input type="radio" name="voiceEffect" value="deep">
+                  <span>Grave</span>
+                </label>
+                <label class="seg-option">
+                  <input type="radio" name="voiceEffect" value="bassmeme">
+                  <span>Estourado</span>
+                </label>
+              </div>
+            </div>
+
+            <div class="dub-row">
+              <button type="button" id="btn-record-mic" class="btn-secondary compact">
+                <span id="mic-btn-label">🎙️ Gravar voz</span>
+              </button>
+              <div class="btn-secondary compact file-picker-wrap">
+                <input type="file" id="input-custom-audio" class="file-input-overlay" accept="audio/*" aria-label="Escolher áudio do celular">
+                <span>Trocar áudio</span>
+              </div>
+            </div>
+            <div id="custom-audio-row" class="custom-audio-row" hidden>
+              <span id="custom-audio-label" class="custom-audio-label"></span>
+              <button type="button" id="btn-clear-audio" class="text-link-btn">Usar original</button>
+            </div>
+          </div>
+
+          <!-- Drawer: Formato -->
+          <div id="drawer-shape" class="tool-drawer" hidden>
+            <div class="field-group">
+              <span class="field-label" id="shape-label">Borda da figurinha</span>
+              <div class="segmented cols-4" role="radiogroup" aria-labelledby="shape-label">
+                <label class="seg-option">
+                  <input type="radio" name="shape" value="rounded" checked>
+                  <span>Suave</span>
+                </label>
+                <label class="seg-option">
+                  <input type="radio" name="shape" value="square">
+                  <span>Quadrada</span>
+                </label>
+                <label class="seg-option">
+                  <input type="radio" name="shape" value="border">
+                  <span>Moldura</span>
+                </label>
+                <label class="seg-option">
+                  <input type="radio" name="shape" value="circle">
+                  <span>Redonda</span>
+                </label>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- 4-Stage Live Processing Telemetry Card -->
+        <div id="process-card" class="process-card" hidden>
+          <div class="process-top">
+            <label for="process-bar" id="process-step-label" class="process-step-text">Etapa 1/4 · Preparando recorte...</label>
+            <div class="process-numbers tabular">
+              <span id="process-elapsed" class="process-elapsed">0,0 s</span>
+              <span id="process-pct" class="process-pct-pill">0%</span>
+            </div>
+          </div>
+          <progress id="process-bar" max="100" value="0"></progress>
+          <div class="stage-pills" aria-hidden="true">
+            <span class="stage-pill-item" data-stage="1">1. Recorte</span>
+            <span class="stage-pill-item" data-stage="2">2. Áudio</span>
+            <span class="stage-pill-item" data-stage="3">3. Figurinha</span>
+            <span class="stage-pill-item" data-stage="4">4. Validação</span>
+          </div>
+        </div>
+
+        <!-- Editor Footer CTA -->
+        <div class="cta-group">
+          <button type="submit" id="btn-submit-sticker" class="btn-primary btn-lg">
+            Criar figurinha com som
+          </button>
+          <button type="button" id="btn-cancel-editor" class="text-link-btn">
+            Trocar vídeo
+          </button>
+        </div>
+      </form>
+    </section>
+
+    <!-- VIEW 3: RESULTADO (FIGURINHA PRONTA) -->
+    <section id="view-result" class="app-view" hidden>
+      <div class="result-stack">
+        <!-- Warm Authentic WhatsApp Canvas Preview -->
+        <div class="whatsapp-canvas">
+          <p class="canvas-hint">Toque na figurinha para ver e ouvir sincronizado</p>
+
+          <button type="button" id="btn-play-result" class="result-sticker-btn" aria-label="Reproduzir figurinha com áudio">
+            <img id="result-webp-img" src="data:image/gif;base64,R0lGODlhAQABAAAAACw=" alt="Figurinha animada pronta" width="224" height="224">
+            <span id="result-sound-badge" class="result-sound-badge">
+              <span class="wave-bars" aria-hidden="true">
+                <i></i><i></i><i></i>
+              </span>
+              <span id="result-sound-label">Toque p/ ouvir</span>
+            </span>
+          </button>
+
+          <audio id="result-audio-el" preload="auto"></audio>
+
+          <p id="result-specs-line" class="specs-line tabular">512×512 · 4,0 s · Opus ✓</p>
+        </div>
+
+        <!-- Pack Destination Card -->
+        <div class="panel-card compact-card">
+          <div class="dest-row">
+            <div class="dest-copy">
+              <span class="dest-label">Salvar no pack</span>
+              <strong id="dest-pack-name" class="dest-name">ZapSticker Som</strong>
+              <span id="dest-pack-count" class="dest-count tabular">Novo pack · 0/30</span>
+            </div>
+            <button type="button" id="btn-open-pack-picker" class="btn-secondary compact">
+              Trocar
+            </button>
+          </div>
+        </div>
+
+        <!-- Primary Add to WhatsApp CTA + Status Feedback -->
+        <div class="cta-group">
+          <button type="button" id="btn-add-whatsapp" class="btn-primary btn-lg">
+            Adicionar ao WhatsApp
+          </button>
+
+          <div id="wa-feedback-box" class="feedback-box" role="status" aria-live="polite" hidden></div>
+
+          <button type="button" id="btn-open-wa-app" class="btn-secondary full" hidden>
+            Abrir WhatsApp
+          </button>
+        </div>
+
+        <div class="secondary-row">
+          <button type="button" id="btn-back-to-editor" class="btn-secondary">
+            Ajustar corte
+          </button>
+          <button type="button" id="btn-create-another" class="btn-secondary">
+            Novo vídeo
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <!-- VIEW 4: MEUS PACKS (OFFLINE) -->
+    <section id="view-packs" class="app-view" hidden>
+      <div class="packs-header-card">
+        <div>
+          <h1 class="packs-title">Meus Packs</h1>
+          <p id="packs-summary-text" class="packs-summary tabular">0 packs · 0 figurinhas salvas no celular</p>
+        </div>
+      </div>
+
+      <div id="packs-empty-state" class="empty-packs-card">
+        <span class="empty-icon" aria-hidden="true">
+          <svg viewBox="0 0 48 48" width="44" height="44" fill="none">
+            <rect x="6" y="8" width="36" height="32" rx="10" fill="#E8FBEF" stroke="#B7ECCA" stroke-width="2"/>
+            <path d="M18 24h12M24 18v12" stroke="#0E9E4A" stroke-width="2.6" stroke-linecap="round"/>
+          </svg>
+        </span>
+        <h2>Nenhum pack salvo ainda</h2>
+        <p>As figurinhas que você criar ficam guardadas aqui no celular para ouvir offline e reenviar ao WhatsApp quando quiser.</p>
+        <button type="button" id="btn-empty-go-create" class="btn-primary">
+          Criar primeira figurinha
+        </button>
+      </div>
+
+      <div id="packs-list" class="packs-list"></div>
+    </section>
+  </main>
+
+  <!-- BOTTOM NAVIGATION BAR (visible on Home & Meus Packs) -->
+  <nav id="bottom-nav" class="bottom-nav" aria-label="Navegação principal">
+    <button type="button" class="nav-tab is-active" data-nav="home" aria-current="page">
+      <svg aria-hidden="true" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="12" cy="12" r="9"/>
+        <path d="M12 8v8M8 12h8"/>
+      </svg>
+      <span>Criar</span>
+    </button>
+
+    <button type="button" class="nav-tab" data-nav="packs">
+      <span class="nav-icon-wrap">
+        <svg aria-hidden="true" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="3" y="4" width="18" height="16" rx="4"/>
+          <path d="M8 10h8M8 14h5"/>
+        </svg>
+        <span id="nav-packs-badge" class="nav-badge tabular" hidden>0</span>
+      </span>
+      <span>Meus Packs</span>
+    </button>
+  </nav>
+
+  <!-- DIALOG 1: ESCOLHER OU CRIAR NOVO PACK -->
+  <dialog id="dialog-pack-picker" closedby="any" aria-labelledby="pack-picker-title">
+    <div class="dialog-inner">
+      <div class="dialog-head">
+        <h1 id="pack-picker-title">Escolher pack</h1>
+        <form method="dialog">
+          <button value="close" class="icon-btn sm" aria-label="Fechar">✕</button>
+        </form>
+      </div>
+
+      <div id="picker-existing-list" class="picker-list"></div>
+
+      <div class="divider-label"><span>ou criar um pack novo</span></div>
+
+      <form id="form-new-pack" class="dialog-form">
+        <div class="field-group">
+          <label for="input-new-pack-name">Nome do novo pack</label>
+          <input type="text" id="input-new-pack-name" class="text-input" maxlength="60" placeholder="Ex: Memes do Grupo">
+        </div>
+        <div class="dialog-actions">
+          <button type="button" id="btn-cancel-picker" class="btn-secondary">Cancelar</button>
+          <button type="submit" class="btn-primary">Usar novo pack</button>
+        </div>
+      </form>
+    </div>
+  </dialog>
+
+  <!-- DIALOG 2: RENOMEAR PACK -->
+  <dialog id="dialog-rename-pack" closedby="any" aria-labelledby="rename-pack-title">
+    <div class="dialog-inner">
+      <div class="dialog-head">
+        <h1 id="rename-pack-title">Renomear pack</h1>
+        <form method="dialog">
+          <button value="close" class="icon-btn sm" aria-label="Fechar">✕</button>
+        </form>
+      </div>
+      <form id="form-rename-pack" class="dialog-form">
+        <div class="field-group">
+          <label for="input-rename-pack">Novo nome</label>
+          <input type="text" id="input-rename-pack" class="text-input" maxlength="60" required>
+        </div>
+        <div class="dialog-actions">
+          <button type="button" id="btn-cancel-rename" class="btn-secondary">Cancelar</button>
+          <button type="submit" class="btn-primary">Salvar nome</button>
+        </div>
+      </form>
+    </div>
+  </dialog>
+
+  <!-- DIALOG 3: CONFIRMAR EXCLUSÃO -->
+  <dialog id="dialog-confirm-delete" closedby="any" aria-labelledby="confirm-delete-title">
+    <div class="dialog-inner">
+      <h1 id="confirm-delete-title" class="dialog-title">Remover item?</h1>
+      <p id="confirm-delete-msg" class="dialog-desc">Essa ação não pode ser desfeita.</p>
+      <div class="dialog-actions">
+        <form method="dialog" class="flex-1">
+          <button value="cancel" class="btn-secondary full" autofocus>Cancelar</button>
+        </form>
+        <button type="button" id="btn-confirm-delete-yes" class="btn-danger flex-1">Remover</button>
+      </div>
+    </div>
+  </dialog>
+
+  <script src="./app.js" defer></script>
+</body>
+</html>

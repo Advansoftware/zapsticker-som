@@ -13,14 +13,16 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.view.HapticFeedbackConstants;
+import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
 import android.webkit.JavascriptInterface;
 import android.webkit.PermissionRequest;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
-import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
@@ -28,18 +30,29 @@ import android.widget.FrameLayout;
 
 import org.json.JSONObject;
 
+import java.io.ByteArrayInputStream;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FilterInputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 /**
- * Native Android shell wrapping the ZapSticker Som studio with:
- * - Full gallery/audio file chooser & microphone recording permissions
- * - Official StickerContentProvider + ENABLE_STICKER_PACK bridge for 1-tap
- *   real animated sound stickers directly inside WhatsApp.
+ * Native Android shell for ZapSticker Som v2.0.0:
+ * - Serves the bundled premium UI from assets/www/ over virtual HTTPS origin
+ * - Serves local saved sticker packs offline with full HTTP Range support
+ * - Exposes official StickerContentProvider + ENABLE_STICKER_PACK WhatsApp bridge
  */
 public class MainActivity extends Activity {
-    private static final String APP_URL = "https://zapsticker-som-669077701655.us-west2.run.app/?app=android";
-    private static final String APP_HOST = "zapsticker-som-669077701655.us-west2.run.app";
+    private static final String APP_HOST = "app.zapstickersom.local";
+    private static final String APP_ORIGIN = "https://" + APP_HOST;
+    private static final String APP_URL = APP_ORIGIN + "/index.html";
 
     private static final int REQ_FILE_CHOOSER = 101;
     private static final int REQ_ADD_PACK = 200;
@@ -49,9 +62,11 @@ public class MainActivity extends Activity {
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
 
     private WebView webView;
+    private FrameLayout rootLayout;
     private ValueCallback<Uri[]> filePathCallback;
     private PermissionRequest pendingMicRequest;
 
+    private volatile boolean canJsHandleBack = false;
     private String lastPackId = "";
     private String lastPackName = "";
     private int lastUserCount = 0;
@@ -63,20 +78,32 @@ public class MainActivity extends Activity {
 
         Window window = getWindow();
         if (window != null) {
-            window.setStatusBarColor(Color.parseColor("#586079"));
+            window.setStatusBarColor(Color.parseColor("#F5F7FA"));
+            window.setNavigationBarColor(Color.parseColor("#FFFFFF"));
+            View decor = window.getDecorView();
+            if (decor != null) {
+                int flags = decor.getSystemUiVisibility();
+                flags |= View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+                if (Build.VERSION.SDK_INT >= 27) {
+                    flags |= View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+                }
+                decor.setSystemUiVisibility(flags);
+            }
         }
 
-        FrameLayout root = new FrameLayout(this);
-        root.setBackgroundColor(Color.parseColor("#586079"));
-        root.setFitsSystemWindows(true);
+        rootLayout = new FrameLayout(this);
+        rootLayout.setBackgroundColor(Color.parseColor("#F5F7FA"));
+        rootLayout.setFitsSystemWindows(true);
 
         webView = new WebView(this);
+        webView.setBackgroundColor(Color.parseColor("#F5F7FA"));
+        webView.setOverScrollMode(View.OVER_SCROLL_NEVER);
         webView.setLayoutParams(new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT
         ));
-        root.addView(webView);
-        setContentView(root);
+        rootLayout.addView(webView);
+        setContentView(rootLayout);
 
         WebSettings settings = webView.getSettings();
         settings.setJavaScriptEnabled(true);
@@ -86,38 +113,38 @@ public class MainActivity extends Activity {
         settings.setAllowFileAccess(true);
         settings.setAllowContentAccess(true);
         settings.setCacheMode(WebSettings.LOAD_DEFAULT);
-        settings.setUserAgentString(settings.getUserAgentString() + " ZapStickerSomApp/1.0");
+        settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
+        settings.setUserAgentString(settings.getUserAgentString() + " ZapStickerSomApp/2.0");
 
         webView.addJavascriptInterface(new AndroidStickerBridge(), "AndroidStickerBridge");
 
         webView.setWebViewClient(new WebViewClient() {
             @Override
+            public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
+                Uri uri = request != null ? request.getUrl() : null;
+                if (uri == null) return null;
+                if (!APP_HOST.equalsIgnoreCase(uri.getHost())) {
+                    return null;
+                }
+                return handleLocalOriginRequest(uri, request.getRequestHeaders());
+            }
+
+            @Override
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
-                Uri uri = request.getUrl();
+                Uri uri = request != null ? request.getUrl() : null;
                 if (uri == null) return false;
+                String scheme = uri.getScheme();
                 String host = uri.getHost();
                 if (APP_HOST.equalsIgnoreCase(host)) {
                     return false;
                 }
-                // Open external links outside the WebView
-                try {
-                    startActivity(new Intent(Intent.ACTION_VIEW, uri));
-                } catch (Exception ignored) {}
-                return true;
-            }
-
-            @Override
-            public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
-                if (request.isForMainFrame()) {
-                    String offlineHtml = "<!DOCTYPE html><html lang='pt-BR'><head><meta charset='utf-8'>"
-                            + "<meta name='viewport' content='width=device-width,initial-scale=1'>"
-                            + "<style>body{font-family:system-ui,sans-serif;background:#586079;color:#182033;margin:0;padding:24px;display:grid;place-items:center;min-height:90vh;}"
-                            + ".card{background:#fff;border-radius:22px;padding:24px;text-align:center;max-width:340px;box-shadow:0 12px 30px rgba(0,0,0,.2)}"
-                            + "button{background:#1cc861;color:#042411;border:none;border-radius:999px;padding:14px 24px;font-size:16px;font-weight:800;margin-top:14px;width:100%}</style></head>"
-                            + "<body><div class='card'><h2>Sem conexao</h2><p>Verifique sua internet e tente abrir o estudio novamente.</p>"
-                            + "<button onclick=\"location.href='" + APP_URL + "'\">Tentar novamente</button></div></body></html>";
-                    view.loadDataWithBaseURL(null, offlineHtml, "text/html", "UTF-8", null);
+                if ("http".equalsIgnoreCase(scheme) || "https".equalsIgnoreCase(scheme)) {
+                    try {
+                        startActivity(new Intent(Intent.ACTION_VIEW, uri));
+                    } catch (Exception ignored) {}
+                    return true;
                 }
+                return false;
             }
         });
 
@@ -141,10 +168,6 @@ public class MainActivity extends Activity {
                     }
                 }
 
-                Intent pickIntent = new Intent(Intent.ACTION_GET_CONTENT);
-                pickIntent.addCategory(Intent.CATEGORY_OPENABLE);
-                pickIntent.setType(wantsAudio ? "audio/*" : "video/*");
-
                 if (params != null && params.isCaptureEnabled() && !wantsAudio) {
                     Intent captureIntent = new Intent("android.media.action.VIDEO_CAPTURE");
                     try {
@@ -152,6 +175,10 @@ public class MainActivity extends Activity {
                         return true;
                     } catch (ActivityNotFoundException ignored) {}
                 }
+
+                Intent pickIntent = new Intent(Intent.ACTION_GET_CONTENT);
+                pickIntent.addCategory(Intent.CATEGORY_OPENABLE);
+                pickIntent.setType(wantsAudio ? "audio/*" : "video/*");
 
                 try {
                     startActivityForResult(Intent.createChooser(pickIntent, wantsAudio ? "Escolher audio" : "Escolher video"), REQ_FILE_CHOOSER);
@@ -186,6 +213,144 @@ public class MainActivity extends Activity {
         });
 
         webView.loadUrl(APP_URL);
+    }
+
+    private WebResourceResponse handleLocalOriginRequest(Uri uri, Map<String, String> headers) {
+        String path = uri.getPath();
+        if (path == null || path.isEmpty() || "/".equals(path)) {
+            path = "/index.html";
+        }
+
+        // Serve locally persisted sticker packs & audio tracks offline with full HTTP Range support
+        if (path.startsWith("/local-packs/")) {
+            List<String> segs = uri.getPathSegments();
+            if (segs != null && segs.size() == 3) {
+                File file = StickerStore.resolveAssetFile(this, segs.get(1), segs.get(2));
+                if (file != null && file.exists()) {
+                    return serveFileWithRange(file, mimeForPath(segs.get(2)), headers);
+                }
+            }
+            return notFoundResponse();
+        }
+
+        // Serve bundled UI assets from android/app/assets/www/
+        String cleanRel = path.startsWith("/") ? path.substring(1) : path;
+        if (cleanRel.contains("..") || cleanRel.contains("\\")) {
+            return notFoundResponse();
+        }
+
+        try {
+            InputStream is = getAssets().open("www/" + cleanRel);
+            String mime = mimeForPath(cleanRel);
+            Map<String, String> respHeaders = new HashMap<>();
+            respHeaders.put("Cache-Control", "no-cache");
+            return new WebResourceResponse(mime, "UTF-8", 200, "OK", respHeaders, is);
+        } catch (IOException e) {
+            return notFoundResponse();
+        }
+    }
+
+    private WebResourceResponse serveFileWithRange(File file, String mime, Map<String, String> reqHeaders) {
+        long fileLen = file.length();
+        String rangeHeader = null;
+        if (reqHeaders != null) {
+            for (Map.Entry<String, String> entry : reqHeaders.entrySet()) {
+                if ("range".equalsIgnoreCase(entry.getKey())) {
+                    rangeHeader = entry.getValue();
+                    break;
+                }
+            }
+        }
+
+        Map<String, String> respHeaders = new HashMap<>();
+        respHeaders.put("Accept-Ranges", "bytes");
+        respHeaders.put("Cache-Control", "no-store");
+
+        try {
+            if (rangeHeader != null && rangeHeader.startsWith("bytes=")) {
+                String spec = rangeHeader.substring("bytes=".length()).trim();
+                int commaIdx = spec.indexOf(',');
+                if (commaIdx > 0) spec = spec.substring(0, commaIdx);
+                int dashIdx = spec.indexOf('-');
+                if (dashIdx >= 0) {
+                    String startStr = spec.substring(0, dashIdx).trim();
+                    String endStr = spec.substring(dashIdx + 1).trim();
+                    long start = startStr.isEmpty() ? 0L : Long.parseLong(startStr);
+                    long end = endStr.isEmpty() ? fileLen - 1L : Long.parseLong(endStr);
+                    if (start < 0) start = 0;
+                    if (end >= fileLen) end = fileLen - 1L;
+                    if (start > end || start >= fileLen) {
+                        respHeaders.put("Content-Range", "bytes */" + fileLen);
+                        return new WebResourceResponse("text/plain", "UTF-8", 416, "Range Not Satisfiable", respHeaders,
+                                new ByteArrayInputStream(new byte[0]));
+                    }
+                    long contentLen = end - start + 1L;
+                    FileInputStream fis = new FileInputStream(file);
+                    long skipped = 0;
+                    while (skipped < start) {
+                        long s = fis.skip(start - skipped);
+                        if (s <= 0) break;
+                        skipped += s;
+                    }
+                    InputStream bounded = new BoundedInputStream(fis, contentLen);
+                    respHeaders.put("Content-Length", String.valueOf(contentLen));
+                    respHeaders.put("Content-Range", "bytes " + start + "-" + end + "/" + fileLen);
+                    return new WebResourceResponse(mime, null, 206, "Partial Content", respHeaders, bounded);
+                }
+            }
+
+            FileInputStream fis = new FileInputStream(file);
+            respHeaders.put("Content-Length", String.valueOf(fileLen));
+            return new WebResourceResponse(mime, null, 200, "OK", respHeaders, fis);
+        } catch (Exception e) {
+            return notFoundResponse();
+        }
+    }
+
+    private static final class BoundedInputStream extends FilterInputStream {
+        private long remaining;
+
+        BoundedInputStream(InputStream in, long limit) {
+            super(in);
+            this.remaining = limit;
+        }
+
+        @Override
+        public int read() throws IOException {
+            if (remaining <= 0) return -1;
+            int b = super.read();
+            if (b >= 0) remaining--;
+            return b;
+        }
+
+        @Override
+        public int read(byte[] b, int off, int len) throws IOException {
+            if (remaining <= 0) return -1;
+            int toRead = (int) Math.min(len, remaining);
+            int n = super.read(b, off, toRead);
+            if (n > 0) remaining -= n;
+            return n;
+        }
+    }
+
+    private WebResourceResponse notFoundResponse() {
+        return new WebResourceResponse("text/plain", "UTF-8", 404, "Not Found", null,
+                new ByteArrayInputStream("Not Found".getBytes(StandardCharsets.UTF_8)));
+    }
+
+    private static String mimeForPath(String name) {
+        String lower = name.toLowerCase();
+        if (lower.endsWith(".html")) return "text/html";
+        if (lower.endsWith(".css")) return "text/css";
+        if (lower.endsWith(".js")) return "application/javascript";
+        if (lower.endsWith(".json")) return "application/json";
+        if (lower.endsWith(".svg")) return "image/svg+xml";
+        if (lower.endsWith(".png")) return "image/png";
+        if (lower.endsWith(".webp")) return "image/webp";
+        if (lower.endsWith(".opus") || lower.endsWith(".ogg")) return "audio/ogg";
+        if (lower.endsWith(".m4a")) return "audio/mp4";
+        if (lower.endsWith(".mp3")) return "audio/mpeg";
+        return "application/octet-stream";
     }
 
     @Override
@@ -238,7 +403,7 @@ public class MainActivity extends Activity {
                 if (resultCode == Activity.RESULT_OK) {
                     res.put("ok", true);
                     res.put("added", true);
-                    res.put("message", "Pack adicionado ao seu WhatsApp! Abra a aba de figurinhas e toque no icone do ZapSticker Som.");
+                    res.put("message", "Pack adicionado ao WhatsApp! Abra a aba de figurinhas e procure pelo ZapSticker Som.");
                 } else {
                     String validationError = data != null ? data.getStringExtra("validation_error") : null;
                     if (validationError != null && !validationError.isEmpty()) {
@@ -247,21 +412,22 @@ public class MainActivity extends Activity {
                     } else {
                         res.put("ok", false);
                         res.put("cancelled", true);
-                        res.put("error", "Adicao cancelada ou WhatsApp desatualizado. Atualize o WhatsApp na Play Store e tente de novo.");
+                        res.put("error", "Adicao cancelada ou WhatsApp desatualizado. Atualize na Play Store e tente de novo.");
                     }
                 }
                 emitResultToJs(res);
+                emitPacksUpdatedToJs();
             } catch (Exception ignored) {}
         }
     }
 
     @Override
     public void onBackPressed() {
-        if (webView != null && webView.canGoBack()) {
-            webView.goBack();
-        } else {
-            super.onBackPressed();
+        if (canJsHandleBack && webView != null) {
+            webView.evaluateJavascript("window.__handleAndroidBack && window.__handleAndroidBack();", null);
+            return;
         }
+        super.onBackPressed();
     }
 
     @Override
@@ -274,12 +440,33 @@ public class MainActivity extends Activity {
         super.onDestroy();
     }
 
+    private void notifyPackChanged(String packId) {
+        try {
+            getContentResolver().notifyChange(StickerContentProvider.buildMetadataUri(), null);
+            if (packId != null && !packId.isEmpty()) {
+                getContentResolver().notifyChange(StickerContentProvider.buildStickersUri(packId), null);
+            }
+        } catch (Exception ignored) {}
+    }
+
     private void emitResultToJs(final JSONObject payload) {
         final String js = "window.__onAndroidStickerResult && window.__onAndroidStickerResult(" + payload.toString() + ");";
         mainHandler.post(() -> {
             if (webView != null) {
                 webView.evaluateJavascript(js, null);
             }
+        });
+    }
+
+    private void emitPacksUpdatedToJs() {
+        executor.execute(() -> {
+            final String packsJson = StickerStore.getPacksSummaryJson(MainActivity.this, APP_ORIGIN);
+            final String js = "window.__onAndroidPacksUpdated && window.__onAndroidPacksUpdated(" + packsJson + ");";
+            mainHandler.post(() -> {
+                if (webView != null) {
+                    webView.evaluateJavascript(js, null);
+                }
+            });
         });
     }
 
@@ -290,12 +477,50 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface
+        public void setCanHandleBack(boolean canHandle) {
+            canJsHandleBack = canHandle;
+        }
+
+        @JavascriptInterface
+        public void hapticTick() {
+            mainHandler.post(() -> {
+                if (rootLayout != null) {
+                    rootLayout.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void hapticSuccess() {
+            mainHandler.post(() -> {
+                if (rootLayout != null) {
+                    rootLayout.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
+                }
+            });
+        }
+
+        @JavascriptInterface
         public String getAppStatusJson() {
             try {
+                PackageManager pm = getPackageManager();
+                boolean hasConsumer = WhitelistCheck.isWhatsAppConsumerAppInstalled(pm);
+                boolean hasSmb = WhitelistCheck.isWhatsAppSmbAppInstalled(pm);
+                List<StickerStore.PackRecord> allPacks = StickerStore.loadPacks(MainActivity.this);
+                int totalStickers = 0;
+                for (StickerStore.PackRecord p : allPacks) {
+                    totalStickers += p.userStickers.size();
+                }
+
                 JSONObject o = new JSONObject();
-                o.put("whatsappInstalled", WhitelistCheck.isAnyWhatsAppInstalled(getPackageManager()));
-                StickerStore.PackRecord active = StickerStore.getActivePack(MainActivity.this);
-                if (active != null) {
+                o.put("appVersion", "2.0.0");
+                o.put("whatsappInstalled", hasConsumer || hasSmb);
+                o.put("whatsappConsumer", hasConsumer);
+                o.put("whatsappBusiness", hasSmb);
+                o.put("totalPacks", allPacks.size());
+                o.put("totalStickers", totalStickers);
+
+                if (!allPacks.isEmpty()) {
+                    StickerStore.PackRecord active = allPacks.get(0);
                     o.put("activePackId", active.identifier);
                     o.put("activePackName", active.name);
                     o.put("userStickerCount", active.userStickers.size());
@@ -313,6 +538,11 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface
+        public String getPacksJson() {
+            return StickerStore.getPacksSummaryJson(MainActivity.this, APP_ORIGIN);
+        }
+
+        @JavascriptInterface
         public void addStickerToWhatsApp(final String jsonStr) {
             executor.execute(() -> {
                 try {
@@ -322,10 +552,13 @@ public class MainActivity extends Activity {
                     String trayUrl = req.has("trayUrl") && !req.isNull("trayUrl") ? req.optString("trayUrl", null) : null;
                     String title = req.optString("title", "Figurinha");
                     String packName = req.optString("packName", "ZapSticker Som");
+                    String targetPackId = req.has("targetPackId") && !req.isNull("targetPackId")
+                            ? req.optString("targetPackId", null) : null;
                     boolean createNewPack = req.optBoolean("createNewPack", false);
 
                     StickerStore.AddResult added = StickerStore.addSticker(
                             MainActivity.this,
+                            targetPackId,
                             packName,
                             title,
                             webpUrl,
@@ -334,16 +567,12 @@ public class MainActivity extends Activity {
                             createNewPack
                     );
 
-                    // Notify WhatsApp content observers about updated pack version
-                    try {
-                        getContentResolver().notifyChange(StickerContentProvider.buildMetadataUri(), null);
-                        getContentResolver().notifyChange(StickerContentProvider.buildStickersUri(added.packId), null);
-                    } catch (Exception ignored) {}
-
+                    notifyPackChanged(added.packId);
                     lastPackId = added.packId;
                     lastPackName = added.packName;
                     lastUserCount = added.userCount;
 
+                    emitPacksUpdatedToJs();
                     mainHandler.post(() -> launchWhatsAppIntent(added, createNewPack));
                 } catch (Exception e) {
                     try {
@@ -353,6 +582,64 @@ public class MainActivity extends Activity {
                         emitResultToJs(err);
                     } catch (Exception ignored) {}
                 }
+            });
+        }
+
+        @JavascriptInterface
+        public void pushPackToWhatsApp(final String packId) {
+            executor.execute(() -> {
+                StickerStore.PackRecord pack = StickerStore.findPack(MainActivity.this, packId);
+                if (pack == null) {
+                    try {
+                        JSONObject err = new JSONObject();
+                        err.put("ok", false);
+                        err.put("error", "Pack nao encontrado neste celular.");
+                        emitResultToJs(err);
+                    } catch (Exception ignored) {}
+                    return;
+                }
+                notifyPackChanged(pack.identifier);
+                StickerStore.AddResult summary = new StickerStore.AddResult(
+                        pack.identifier,
+                        pack.name,
+                        pack.userStickers.size(),
+                        StickerStore.getEffectiveStickersForPack(pack).size(),
+                        pack.imageDataVersion
+                );
+                lastPackId = pack.identifier;
+                lastPackName = pack.name;
+                lastUserCount = pack.userStickers.size();
+                mainHandler.post(() -> launchWhatsAppIntent(summary, false));
+            });
+        }
+
+        @JavascriptInterface
+        public void renamePack(final String packId, final String newName) {
+            executor.execute(() -> {
+                if (StickerStore.renamePack(MainActivity.this, packId, newName)) {
+                    notifyPackChanged(packId);
+                }
+                emitPacksUpdatedToJs();
+            });
+        }
+
+        @JavascriptInterface
+        public void deleteSticker(final String packId, final String imageFileName) {
+            executor.execute(() -> {
+                if (StickerStore.deleteSticker(MainActivity.this, packId, imageFileName)) {
+                    notifyPackChanged(packId);
+                }
+                emitPacksUpdatedToJs();
+            });
+        }
+
+        @JavascriptInterface
+        public void deletePack(final String packId) {
+            executor.execute(() -> {
+                if (StickerStore.deletePack(MainActivity.this, packId)) {
+                    notifyPackChanged(packId);
+                }
+                emitPacksUpdatedToJs();
             });
         }
 
@@ -399,7 +686,7 @@ public class MainActivity extends Activity {
                 ok.put("packId", added.packId);
                 ok.put("packName", added.packName);
                 ok.put("userCount", added.userCount);
-                ok.put("message", "Figurinha atualizada no seu pack do WhatsApp! Abra a aba de figurinhas no WhatsApp (ou toque em 'Criar novo pack' se nao atualizar na hora).");
+                ok.put("message", "Figurinha salva no seu pack \"" + added.packName + "\"! Abra a aba de figurinhas no WhatsApp (ou toque em \"Novo pack\" se quiser criar um pacote separado).");
                 emitResultToJs(ok);
             } catch (Exception ignored) {}
             return;

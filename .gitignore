@@ -6,6 +6,9 @@ upload/
 photo-*
 Advansoftware/
 android/build/
+dist/
+*.apk
+*.idsig
 *.jks
 *.keystore
 .cache/

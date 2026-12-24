@@ -18,6 +18,7 @@ import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Locale;
 
@@ -212,6 +213,45 @@ final class StickerStore {
         return packs.get(0);
     }
 
+    static String getPacksSummaryJson(Context context, String localOrigin) {
+        List<PackRecord> packs = loadPacks(context);
+        JSONArray result = new JSONArray();
+        try {
+            for (PackRecord pr : packs) {
+                JSONObject o = new JSONObject();
+                o.put("identifier", pr.identifier);
+                o.put("name", pr.name);
+                o.put("publisher", pr.publisher);
+                o.put("imageDataVersion", pr.imageDataVersion);
+                o.put("userCount", pr.userStickers.size());
+                o.put("maxCount", MAX_STICKERS_PER_PACK);
+                o.put("trayUrl", localOrigin + "/local-packs/" + pr.identifier + "/" + pr.trayImageFile + "?v=" + pr.imageDataVersion);
+                o.put("whitelisted", WhitelistCheck.isWhitelistedInAnyInstalled(context, pr.identifier));
+
+                JSONArray stickersArr = new JSONArray();
+                for (StickerRecord sr : pr.userStickers) {
+                    JSONObject s = new JSONObject();
+                    s.put("imageFileName", sr.imageFileName);
+                    s.put("imageUrl", localOrigin + "/local-packs/" + pr.identifier + "/" + sr.imageFileName);
+                    s.put("hasAudio", !TextUtils.isEmpty(sr.soundFileName));
+                    if (!TextUtils.isEmpty(sr.soundFileName)) {
+                        s.put("soundFileName", sr.soundFileName);
+                        s.put("soundUrl", localOrigin + "/local-packs/" + pr.identifier + "/" + sr.soundFileName);
+                    } else {
+                        s.put("soundFileName", JSONObject.NULL);
+                        s.put("soundUrl", JSONObject.NULL);
+                    }
+                    s.put("title", sr.accessibilityText);
+                    s.put("emojis", sr.emojis);
+                    stickersArr.put(s);
+                }
+                o.put("stickers", stickersArr);
+                result.put(o);
+            }
+        } catch (Exception ignored) {}
+        return result.toString();
+    }
+
     private static void savePacks(Context context, List<PackRecord> packs) throws Exception {
         JSONObject root = new JSONObject();
         JSONArray arr = new JSONArray();
@@ -270,6 +310,7 @@ final class StickerStore {
 
     static AddResult addSticker(
             Context context,
+            String targetPackId,
             String requestedPackName,
             String rawTitle,
             String webpUrl,
@@ -295,7 +336,7 @@ final class StickerStore {
         if (!TextUtils.isEmpty(trayUrl)) {
             try {
                 byte[] candidate = downloadBytes(trayUrl, MAX_TRAY_BYTES);
-                if (candidate.length > 0 && candidate.length <= MAX_TRAY_BYTES) {
+                if (isValidPng(candidate)) {
                     trayBytes = candidate;
                 }
             } catch (Exception ignored) {
@@ -309,13 +350,24 @@ final class StickerStore {
 
         synchronized (LOCK) {
             List<PackRecord> packs = loadPacks(context);
-            PackRecord pack;
-            boolean needNew = createNewPack || packs.isEmpty() || packs.get(0).userStickers.size() >= MAX_STICKERS_PER_PACK;
+            PackRecord pack = null;
 
-            if (needNew) {
+            if (!createNewPack && !TextUtils.isEmpty(targetPackId)) {
+                for (PackRecord p : packs) {
+                    if (targetPackId.equals(p.identifier) && p.userStickers.size() < MAX_STICKERS_PER_PACK) {
+                        pack = p;
+                        break;
+                    }
+                }
+            }
+
+            if (pack == null && !createNewPack && !packs.isEmpty() && packs.get(0).userStickers.size() < MAX_STICKERS_PER_PACK) {
+                pack = packs.get(0);
+            }
+
+            if (pack == null) {
                 int nextNum = packs.size() + 1;
                 String newId = "zapsticker_som_" + nextNum;
-                // Avoid duplicate ID if packs grew/shrank
                 while (idExists(packs, newId)) {
                     nextNum++;
                     newId = "zapsticker_som_" + nextNum;
@@ -324,18 +376,21 @@ final class StickerStore {
                     // Reuse newest pack by trimming oldest entry if user hits WhatsApp's 10-pack cap
                     pack = packs.get(0);
                     if (pack.userStickers.size() >= MAX_STICKERS_PER_PACK) {
-                        pack.userStickers.remove(pack.userStickers.size() - 1);
+                        StickerRecord removed = pack.userStickers.remove(pack.userStickers.size() - 1);
+                        deleteStickerFiles(getPackDir(context, pack.identifier), removed);
                     }
                 } else {
-                    String displayPackName = nextNum == 1 ? cleanPackName : cleanPackName + " #" + nextNum;
+                    String displayPackName = cleanPackName;
+                    if (displayPackName.equals("ZapSticker Som") && nextNum > 1) {
+                        displayPackName = cleanPackName + " #" + nextNum;
+                    }
                     pack = new PackRecord(newId, displayPackName, "ZapSticker Som", DEFAULT_TRAY, "1");
                     packs.add(0, pack);
                 }
             } else {
-                pack = packs.get(0);
-                if (!TextUtils.isEmpty(requestedPackName) && !requestedPackName.trim().equals(pack.name) && packs.size() == 1) {
-                    pack.name = cleanPackName;
-                }
+                // Keep chosen pack ordered first as the active pack
+                packs.remove(pack);
+                packs.add(0, pack);
             }
 
             File packDir = getPackDir(context, pack.identifier);
@@ -371,26 +426,134 @@ final class StickerStore {
             // Keep pack within 30 stickers
             while (pack.userStickers.size() > MAX_STICKERS_PER_PACK) {
                 StickerRecord removed = pack.userStickers.remove(pack.userStickers.size() - 1);
-                //noinspection ResultOfMethodCallIgnored
-                new File(packDir, removed.imageFileName).delete();
-                if (removed.soundFileName != null) {
-                    //noinspection ResultOfMethodCallIgnored
-                    new File(packDir, removed.soundFileName).delete();
-                }
+                deleteStickerFiles(packDir, removed);
             }
 
-            int nextVer = 1;
-            try {
-                nextVer = Integer.parseInt(pack.imageDataVersion) + 1;
-            } catch (Exception ignored) {
-                nextVer = 2;
-            }
-            pack.imageDataVersion = String.valueOf(nextVer);
+            pack.imageDataVersion = bumpVersion(pack.imageDataVersion);
             savePacks(context, packs);
 
             int totalServed = getEffectiveStickersForPack(pack).size();
             return new AddResult(pack.identifier, pack.name, pack.userStickers.size(), totalServed, pack.imageDataVersion);
         }
+    }
+
+    static boolean renamePack(Context context, String packId, String newName) {
+        if (!isSafeSegment(packId) || TextUtils.isEmpty(newName)) return false;
+        String clean = newName.trim();
+        if (clean.isEmpty()) return false;
+        if (clean.length() > 80) clean = clean.substring(0, 80);
+
+        synchronized (LOCK) {
+            List<PackRecord> packs = loadPacks(context);
+            for (PackRecord p : packs) {
+                if (packId.equals(p.identifier)) {
+                    p.name = clean;
+                    p.imageDataVersion = bumpVersion(p.imageDataVersion);
+                    try {
+                        savePacks(context, packs);
+                        return true;
+                    } catch (Exception e) {
+                        return false;
+                    }
+                }
+            }
+            return false;
+        }
+    }
+
+    static boolean deleteSticker(Context context, String packId, String imageFileName) {
+        if (!isSafeSegment(packId) || !isSafeSegment(imageFileName)) return false;
+        synchronized (LOCK) {
+            List<PackRecord> packs = loadPacks(context);
+            Iterator<PackRecord> pIt = packs.iterator();
+            while (pIt.hasNext()) {
+                PackRecord p = pIt.next();
+                if (!packId.equals(p.identifier)) continue;
+
+                File packDir = new File(getRootDir(context), p.identifier);
+                boolean found = false;
+                Iterator<StickerRecord> sIt = p.userStickers.iterator();
+                while (sIt.hasNext()) {
+                    StickerRecord sr = sIt.next();
+                    if (imageFileName.equals(sr.imageFileName)) {
+                        deleteStickerFiles(packDir, sr);
+                        sIt.remove();
+                        found = true;
+                        break;
+                    }
+                }
+                if (!found) return false;
+
+                if (p.userStickers.isEmpty()) {
+                    deleteRecursive(packDir);
+                    pIt.remove();
+                } else {
+                    p.imageDataVersion = bumpVersion(p.imageDataVersion);
+                }
+
+                try {
+                    savePacks(context, packs);
+                    return true;
+                } catch (Exception e) {
+                    return false;
+                }
+            }
+            return false;
+        }
+    }
+
+    static boolean deletePack(Context context, String packId) {
+        if (!isSafeSegment(packId)) return false;
+        synchronized (LOCK) {
+            List<PackRecord> packs = loadPacks(context);
+            Iterator<PackRecord> it = packs.iterator();
+            boolean removed = false;
+            while (it.hasNext()) {
+                PackRecord p = it.next();
+                if (packId.equals(p.identifier)) {
+                    deleteRecursive(new File(getRootDir(context), p.identifier));
+                    it.remove();
+                    removed = true;
+                    break;
+                }
+            }
+            if (!removed) return false;
+            try {
+                savePacks(context, packs);
+                return true;
+            } catch (Exception e) {
+                return false;
+            }
+        }
+    }
+
+    private static String bumpVersion(String current) {
+        try {
+            return String.valueOf(Integer.parseInt(current) + 1);
+        } catch (Exception ignored) {
+            return String.valueOf(System.currentTimeMillis() / 1000L);
+        }
+    }
+
+    private static void deleteStickerFiles(File packDir, StickerRecord sr) {
+        //noinspection ResultOfMethodCallIgnored
+        new File(packDir, sr.imageFileName).delete();
+        if (sr.soundFileName != null) {
+            //noinspection ResultOfMethodCallIgnored
+            new File(packDir, sr.soundFileName).delete();
+        }
+    }
+
+    private static void deleteRecursive(File target) {
+        if (target == null || !target.exists()) return;
+        File[] children = target.listFiles();
+        if (children != null) {
+            for (File child : children) {
+                deleteRecursive(child);
+            }
+        }
+        //noinspection ResultOfMethodCallIgnored
+        target.delete();
     }
 
     private static boolean idExists(List<PackRecord> packs, String id) {
@@ -466,6 +629,11 @@ final class StickerStore {
         return bos.toByteArray();
     }
 
+    private static boolean isValidPng(byte[] bytes) {
+        if (bytes == null || bytes.length < 24 || bytes.length > MAX_TRAY_BYTES) return false;
+        return (bytes[0] & 0xFF) == 0x89 && bytes[1] == 'P' && bytes[2] == 'N' && bytes[3] == 'G';
+    }
+
     private static void validateWebp(byte[] bytes) {
         if (bytes == null || bytes.length < 20) {
             throw new IllegalArgumentException("Arquivo WebP vazio ou invalido.");
@@ -475,6 +643,25 @@ final class StickerStore {
         }
         if (!startsWith(bytes, 0, "RIFF") || !startsWith(bytes, 8, "WEBP")) {
             throw new IllegalArgumentException("Formato WebP invalido.");
+        }
+        int anmfCount = 0;
+        int offset = 12;
+        while (offset + 8 <= bytes.length) {
+            int chunkSize = (bytes[offset + 4] & 0xFF)
+                    | ((bytes[offset + 5] & 0xFF) << 8)
+                    | ((bytes[offset + 6] & 0xFF) << 16)
+                    | ((bytes[offset + 7] & 0xFF) << 24);
+            if (startsWith(bytes, offset, "ANMF")) {
+                anmfCount++;
+                if (anmfCount >= 2) break;
+            }
+            if (chunkSize < 0) break;
+            long next = (long) offset + 8L + (long) chunkSize + (chunkSize & 1);
+            if (next <= offset || next > bytes.length) break;
+            offset = (int) next;
+        }
+        if (anmfCount < 2) {
+            throw new IllegalArgumentException("A figurinha precisa ser animada (mais de 1 quadro).");
         }
     }
 

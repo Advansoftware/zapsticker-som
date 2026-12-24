@@ -18,6 +18,9 @@ upload/
 photo-*
 Advansoftware/
 android/
+dist/
+*.apk
+*.idsig
 *.jks
 *.keystore
 .android/

@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Subtle shadow beneath folded sticker -->
+    <path
+        android:fillColor="#22052E16"
+        android:pathData="M34,32h40c6.6,0 12,5.4 12,12v22l-18,18H34c-6.6,0 -12,-5.4 -12,-12V44c0,-6.6 5.4,-12 12,-12z" />
+    <!-- Main folded sticker sheet -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M34,26h40c6.6,0 12,5.4 12,12v22L68,78H34c-6.6,0 -12,-5.4 -12,-12V38c0,-6.6 5.4,-12 12,-12z" />
+    <!-- Folded corner peel -->
+    <path
+        android:fillColor="#D1FAE5"
+        android:pathData="M68,78V66c0,-3.3 2.7,-6 6,-6h12L68,78z" />
+    <!-- Three crisp emerald soundwave bars -->
+    <path
+        android:fillColor="#0FA94E"
+        android:pathData="M42,46c1.66,0 3,1.34 3,3v10c0,1.66 -1.34,3 -3,3s-3,-1.34 -3,-3V49c0,-1.66 1.34,-3 3,-3z" />
+    <path
+        android:fillColor="#0FA94E"
+        android:pathData="M53,39c1.66,0 3,1.34 3,3v24c0,1.66 -1.34,3 -3,3s-3,-1.34 -3,-3V42c0,-1.66 1.34,-3 3,-3z" />
+    <path
+        android:fillColor="#0FA94E"
+        android:pathData="M64,45c1.66,0 3,1.34 3,3v12c0,1.66 -1.34,3 -3,3s-3,-1.34 -3,-3V48c0,-1.66 1.34,-3 3,-3z" />
+</vector>
