@@ -52,8 +52,16 @@
 
           <h2 class="upload-title">Pode mandar seu vídeo que eu transformo em figurinha com som</h2>
           <p class="upload-subtitle">
-            Escolha um vídeo da galeria, ajuste o quadrado e o trecho de até 10 segundos — a figurinha já sai com o áudio junto.
+            Escolha um vídeo da galeria, ajuste o quadrado e o trecho de até 9,5 segundos — a figurinha já sai com o áudio embutido.
           </p>
+
+          <a href="/download/zapsticker-som.apk" download="ZapStickerSom.apk" class="apk-promo-banner browser-only">
+            <span class="apk-promo-icon" aria-hidden="true">📲</span>
+            <span class="apk-promo-copy">
+              <strong>App Android (.apk · 141 KB)</strong>
+              <span>Adicione direto na aba de figurinhas do WhatsApp em 1 toque</span>
+            </span>
+          </a>
 
           <div class="upload-buttons">
             <div class="green-pill-btn file-picker-btn">
@@ -277,43 +285,66 @@
             <p id="result-meta-pill" class="result-meta-pill">512×512 · Figurinha com som integrado</p>
           </div>
 
-          <!-- Clear, Foolproof "Add to my WhatsApp" Action & 3-Step Flow -->
-          <div class="add-whatsapp-card">
-            <h2 class="add-wa-heading">Adicionar figurinha com som no seu WhatsApp</h2>
+          <!-- NATIVE ANDROID APP CARD: Real 1-Tap Sticker Pack with Sound via StickerContentProvider -->
+          <div id="native-wa-card" class="add-whatsapp-card native-wa-card native-only">
+            <h2 class="add-wa-heading">Adicionar figurinha com som ao WhatsApp</h2>
             <p class="add-wa-lead">
-              O WhatsApp transforma vídeos curtos <strong>512×512</strong> em <strong>uma única figurinha com som embutido</strong> (ela não vai com áudio separado!).
+              A figurinha vai direto para a <strong>aba de figurinhas do WhatsApp</strong> com o ícone de som (<code>|||</code>), pronta para enviar e favoritar!
             </p>
 
-            <a id="btn-download-for-wa" href="#" download class="green-pill-btn lg-glow">
-              <svg aria-hidden="true" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
-                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
-                <polyline points="7 10 12 15 17 10"/>
-                <line x1="12" y1="15" x2="12" y2="3"/>
-              </svg>
-              <span>1. Baixar figurinha c/ som no celular</span>
-            </a>
-
-            <ol class="wa-easy-steps">
-              <li>Depois de baixar acima, abra uma conversa no <strong>WhatsApp</strong>.</li>
-              <li>Toque no ícone de <strong>Figurinhas</strong> e depois em <strong>+ Criar</strong>.</li>
-              <li>Escolha o clipe salvo (1º da galeria) com <strong>🔊 Som original</strong> ativo e envie — ela já entra como <strong>figurinha única com som</strong>! (Toque nela → <strong>★ Favoritar</strong>).</li>
-            </ol>
-          </div>
-
-          <!-- Fixed Direct Share (single file, no "mensagem vazia" error!) & Secondary Options -->
-          <div class="result-secondary-actions">
-            <button type="button" id="btn-share-single" class="soft-pill-btn">
-              <span>📤 Compartilhar direto pro WhatsApp</span>
+            <button type="button" id="btn-android-add-wa" class="green-pill-btn lg-glow">
+              <span>➕ Adicionar figurinha ao WhatsApp (com som)</span>
             </button>
 
+            <div id="native-status-box" class="native-status-box" role="status" aria-live="polite" hidden></div>
+
             <div class="result-bottom-links">
-              <button type="button" id="btn-back-to-edit" class="soft-pill-btn">
-                ✂️ Ajustar trecho
+              <button type="button" id="btn-android-open-wa" class="soft-pill-btn" hidden>
+                <span>💬 Abrir WhatsApp</span>
               </button>
-              <button type="button" id="btn-new-video" class="soft-pill-btn">
-                ➕ Outro vídeo
+              <button type="button" id="btn-android-new-pack" class="soft-pill-btn" hidden>
+                <span>📦 Criar novo pack</span>
               </button>
             </div>
+          </div>
+
+          <!-- BROWSER MODE CARD: Honest APK Install + Correct Manual "+ Criar figurinha" Flow -->
+          <div id="browser-wa-card" class="result-stack browser-only">
+            <div class="add-whatsapp-card browser-apk-card">
+              <h2 class="add-wa-heading">📲 Para adicionar em 1 toque (com som): instale o App Android</h2>
+              <p class="add-wa-lead">
+                O Chrome não tem permissão para injetar figurinhas na bandeja do WhatsApp (compartilhar o arquivo na conversa manda como vídeo comum <code>0:10</code>). Nosso app leve (<strong>141 KB</strong>) usa a API oficial do WhatsApp para adicionar figurinhas animadas com som de até <strong>9,5s</strong> direto na aba de figurinhas!
+              </p>
+
+              <a href="/download/zapsticker-som.apk" download="ZapStickerSom.apk" class="green-pill-btn lg-glow">
+                <svg aria-hidden="true" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+                  <polyline points="7 10 12 15 17 10"/>
+                  <line x1="12" y1="15" x2="12" y2="3"/>
+                </svg>
+                <span>Baixar App ZapSticker Som (APK Android)</span>
+              </a>
+            </div>
+
+            <div class="add-whatsapp-card secondary-manual-card">
+              <h2 class="add-wa-heading">Ou usar pelo editor interno do WhatsApp</h2>
+              <p class="add-wa-lead">
+                <strong>Não compartilhe na conversa!</strong> Baixe o arquivo, abra o WhatsApp → <strong>Figurinhas</strong> → toque no botão verde <strong>+ Criar figurinha</strong> → escolha o vídeo salvo na galeria e ative o som (limite do editor interno do WhatsApp: 5s).
+              </p>
+
+              <a id="btn-download-for-wa" href="#" download class="soft-pill-btn">
+                <span>⬇️ Baixar vídeo 512×512 (usar no "+ Criar figurinha")</span>
+              </a>
+            </div>
+          </div>
+
+          <div class="result-bottom-links">
+            <button type="button" id="btn-back-to-edit" class="soft-pill-btn">
+              ✂️ Ajustar trecho
+            </button>
+            <button type="button" id="btn-new-video" class="soft-pill-btn">
+              ➕ Outro vídeo
+            </button>
           </div>
         </div>
       </section>
@@ -346,7 +377,10 @@
       <ul id="pack-list" class="pack-grid" role="list" hidden></ul>
 
       <div class="dialog-btn-stack">
-        <button type="button" id="btn-export-wastickers" class="green-pill-btn" disabled>
+        <button type="button" id="btn-pack-android-add" class="green-pill-btn native-only" disabled>
+          ➕ Enviar pack completo pro WhatsApp
+        </button>
+        <button type="button" id="btn-export-wastickers" class="green-pill-btn browser-only" disabled>
           Baixar Pacote (.wastickers com som)
         </button>
         <button type="button" id="btn-export-zip" class="soft-pill-btn" disabled>

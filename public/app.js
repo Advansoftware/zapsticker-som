@@ -18,8 +18,17 @@
     }
   }
 
-  const MAX_CLIP_SEC = 10.0;
+  const MAX_CLIP_SEC = 9.5;
   const MIN_CLIP_SEC = 0.8;
+
+  const isAndroidApp = Boolean(
+    window.AndroidStickerBridge &&
+    typeof window.AndroidStickerBridge.isNativeApp === 'function' &&
+    window.AndroidStickerBridge.isNativeApp()
+  );
+  if (isAndroidApp) {
+    document.documentElement.classList.add('is-android-app');
+  }
 
   const state = {
     video: null, // { mediaId, mediaUrl, duration, width, height, hasAudio, originalName }
@@ -104,8 +113,12 @@
     resultAudioEl: document.getElementById('result-audio-el'),
     resultMetaPill: document.getElementById('result-meta-pill'),
 
+    btnAndroidAddWa: document.getElementById('btn-android-add-wa'),
+    btnAndroidNewPack: document.getElementById('btn-android-new-pack'),
+    btnAndroidOpenWa: document.getElementById('btn-android-open-wa'),
+    nativeStatusBox: document.getElementById('native-status-box'),
+
     btnDownloadForWa: document.getElementById('btn-download-for-wa'),
-    btnShareSingle: document.getElementById('btn-share-single'),
     btnBackToEdit: document.getElementById('btn-back-to-edit'),
     btnNewVideo: document.getElementById('btn-new-video'),
 
@@ -113,6 +126,7 @@
     inputPackName: document.getElementById('input-pack-name'),
     packEmptyMsg: document.getElementById('pack-empty-msg'),
     packList: document.getElementById('pack-list'),
+    btnPackAndroidAdd: document.getElementById('btn-pack-android-add'),
     btnExportWastickers: document.getElementById('btn-export-wastickers'),
     btnExportZip: document.getElementById('btn-export-zip')
   };
@@ -887,13 +901,85 @@
     }
   });
 
+  function resetNativeStatusUI() {
+    if (el.nativeStatusBox) {
+      el.nativeStatusBox.hidden = true;
+      el.nativeStatusBox.textContent = '';
+      el.nativeStatusBox.classList.remove('is-error');
+    }
+    if (el.btnAndroidOpenWa) el.btnAndroidOpenWa.hidden = true;
+    if (el.btnAndroidNewPack) el.btnAndroidNewPack.hidden = true;
+    if (el.btnAndroidAddWa) {
+      el.btnAndroidAddWa.disabled = false;
+      el.btnAndroidAddWa.textContent = '➕ Adicionar figurinha ao WhatsApp (com som)';
+    }
+  }
+
+  function showNativeStatus(msg, isError = false, showOpen = false, showNewPack = false) {
+    if (!el.nativeStatusBox) return;
+    el.nativeStatusBox.textContent = msg;
+    el.nativeStatusBox.classList.toggle('is-error', isError);
+    el.nativeStatusBox.hidden = false;
+    if (el.btnAndroidOpenWa) el.btnAndroidOpenWa.hidden = !showOpen;
+    if (el.btnAndroidNewPack) el.btnAndroidNewPack.hidden = !showNewPack;
+  }
+
+  window.__onAndroidStickerResult = (payload) => {
+    if (el.btnAndroidAddWa) {
+      el.btnAndroidAddWa.disabled = false;
+      el.btnAndroidAddWa.textContent = '➕ Adicionar figurinha ao WhatsApp (com som)';
+    }
+    if (el.btnAndroidNewPack) el.btnAndroidNewPack.disabled = false;
+    if (el.btnPackAndroidAdd) {
+      el.btnPackAndroidAdd.disabled = state.packStickers.length === 0;
+      el.btnPackAndroidAdd.textContent = '➕ Enviar pack completo pro WhatsApp';
+    }
+
+    if (!payload) return;
+    if (payload.ok) {
+      showNativeStatus(
+        payload.message || 'Figurinha adicionada ao seu WhatsApp!',
+        false,
+        true,
+        Boolean(payload.alreadyWhitelisted)
+      );
+      announce('Figurinha enviada para o WhatsApp.');
+    } else {
+      showNativeStatus(payload.error || 'Não foi possível adicionar ao WhatsApp.', true, false, false);
+    }
+  };
+
+  function sendStickerToNativeWhatsApp(res, createNewPack = false) {
+    if (!isAndroidApp || !res) return;
+    clearError();
+    if (el.btnAndroidAddWa) {
+      el.btnAndroidAddWa.disabled = true;
+      el.btnAndroidAddWa.textContent = 'Salvando e abrindo WhatsApp...';
+    }
+    if (el.btnAndroidNewPack) el.btnAndroidNewPack.disabled = true;
+
+    const abs = (u) => (u ? new URL(u, window.location.origin).href : null);
+    const payload = {
+      webpUrl: abs(res.webpUrl),
+      opusUrl: res.specs && res.specs.hasAudio ? abs(res.opusUrl) : null,
+      trayUrl: abs(res.trayUrl),
+      title: res.title || 'Figurinha animada',
+      packName: (el.inputPackName && el.inputPackName.value.trim()) || 'ZapSticker Som',
+      createNewPack: Boolean(createNewPack)
+    };
+    window.AndroidStickerBridge.addStickerToWhatsApp(JSON.stringify(payload));
+  }
+
   function showResultScreen(result) {
     const { specs } = result;
     switchView('result');
+    resetNativeStatusUI();
 
     el.resultWebpImg.src = `${result.webpUrl}?t=${Date.now()}`;
     const dlName = encodeURIComponent(result.slug || 'figurinha-com-som');
-    el.btnDownloadForWa.href = `${result.mp4Url}?download=1&name=${dlName}`;
+    if (el.btnDownloadForWa) {
+      el.btnDownloadForWa.href = `${result.mp4Url}?download=1&name=${dlName}`;
+    }
 
     if (specs.hasAudio && result.mp3Url) {
       el.resultAudioEl.src = result.mp3Url;
@@ -909,13 +995,12 @@
     }
   }
 
-  // Tap unified sticker to play animation + sound together as ONE sticker (just like WhatsApp 2026!)
+  // Tap unified sticker to play animation + sound together as ONE sticker
   el.btnPlayUnifiedSticker.addEventListener('click', () => {
     const res = state.currentResult;
     if (!res || !res.specs.hasAudio) return;
 
     if (el.resultAudioEl.paused) {
-      // Restart animated WebP from frame 1 together with audio
       el.resultWebpImg.src = `${res.webpUrl}?play=${Date.now()}`;
       el.resultAudioEl.currentTime = 0;
       el.resultAudioEl.play().catch(() => {});
@@ -938,33 +1023,29 @@
   el.resultAudioEl.addEventListener('pause', resetBadge);
   el.resultAudioEl.addEventListener('ended', resetBadge);
 
-  // FIXED SHARE TO WHATSAPP: Share ONE single unified video/mp4 file (never mixed .webp + .ogg!)
-  el.btnShareSingle.addEventListener('click', async () => {
-    const res = state.currentResult;
-    if (!res || !res.mp4Url) return;
-    clearError();
-    el.btnShareSingle.disabled = true;
-
-    try {
-      const resp = await fetch(res.mp4Url);
-      const blob = await resp.blob();
-      const singleFile = new File([blob], `${res.slug || 'figurinha'}.mp4`, { type: 'video/mp4' });
-
-      if (navigator.canShare && navigator.canShare({ files: [singleFile] })) {
-        await navigator.share({
-          files: [singleFile]
-        });
-      } else {
-        // Fallback: direct download
-        el.btnDownloadForWa.click();
+  if (el.btnAndroidAddWa) {
+    el.btnAndroidAddWa.addEventListener('click', () => sendStickerToNativeWhatsApp(state.currentResult, false));
+  }
+  if (el.btnAndroidNewPack) {
+    el.btnAndroidNewPack.addEventListener('click', () => sendStickerToNativeWhatsApp(state.currentResult, true));
+  }
+  if (el.btnAndroidOpenWa) {
+    el.btnAndroidOpenWa.addEventListener('click', () => {
+      if (isAndroidApp && window.AndroidStickerBridge.openWhatsApp) {
+        window.AndroidStickerBridge.openWhatsApp();
       }
-    } catch (err) {
-      if (err && err.name === 'AbortError') return;
-      el.btnDownloadForWa.click();
-    } finally {
-      el.btnShareSingle.disabled = false;
-    }
-  });
+    });
+  }
+  if (el.btnPackAndroidAdd) {
+    el.btnPackAndroidAdd.addEventListener('click', () => {
+      if (!isAndroidApp || !state.packStickers.length) return;
+      el.btnPackAndroidAdd.disabled = true;
+      el.btnPackAndroidAdd.textContent = 'Enviando pack pro WhatsApp...';
+      el.packDialog.close();
+      // Push latest sticker (or start a fresh pack containing latest) through native bridge
+      sendStickerToNativeWhatsApp(state.packStickers[0], true);
+    });
+  }
 
   // PACK MANAGEMENT (.wastickers with official 2026 sound_file .opus)
   function addStickerToPack(res) {
@@ -978,6 +1059,7 @@
     el.packCountBadge.textContent = String(count);
     el.btnExportWastickers.disabled = count === 0;
     el.btnExportZip.disabled = count === 0;
+    if (el.btnPackAndroidAdd) el.btnPackAndroidAdd.disabled = count === 0;
   }
 
   function renderPackModal() {

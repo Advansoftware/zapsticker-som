@@ -1041,6 +1041,95 @@ progress::-moz-progress-bar {
   gap: 10px;
 }
 
+/* Native Android App vs Browser Mode Toggle */
+html.is-android-app .browser-only {
+  display: none !important;
+}
+
+html:not(.is-android-app) .native-only {
+  display: none !important;
+}
+
+.apk-promo-banner {
+  inline-size: 100%;
+  padding: 10px 14px;
+  border-radius: 16px;
+  background: #eff6ff;
+  border: 1px solid #bfdbfe;
+  color: #1e3a8a;
+  text-decoration: none;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  text-align: left;
+  transition: background-color 0.15s ease;
+}
+
+.apk-promo-banner:hover {
+  background: #dbeafe;
+}
+
+.apk-promo-icon {
+  font-size: 1.35rem;
+  flex-shrink: 0;
+}
+
+.apk-promo-copy {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.25;
+}
+
+.apk-promo-copy strong {
+  font-size: 0.85rem;
+  font-weight: 800;
+}
+
+.apk-promo-copy span {
+  font-size: 0.75rem;
+  color: #1e40af;
+}
+
+.native-wa-card {
+  background: #f0fdf4;
+  border-color: #86efac;
+}
+
+.native-status-box {
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: #dcfce7;
+  border: 1px solid #4ade80;
+  color: #14532d;
+  font-size: 0.83rem;
+  font-weight: 700;
+  text-align: center;
+}
+
+.native-status-box.is-error {
+  background: var(--danger-bg);
+  border-color: var(--danger-border);
+  color: var(--danger-ink);
+}
+
+.browser-apk-card {
+  background: #eff6ff;
+  border-color: #bfdbfe;
+}
+
+.browser-apk-card .add-wa-heading {
+  color: #1e3a8a;
+}
+
+.browser-apk-card .add-wa-lead {
+  color: #1e40af;
+}
+
+.secondary-manual-card {
+  background: #f8fafc;
+  border-color: var(--border-light);
+}
+
 /* PACK MODAL DIALOG */
 dialog {
   max-inline-size: min(92dvw, 460px);

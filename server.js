@@ -35,7 +35,7 @@ const jobRegistry = new Map();
 // Official WhatsApp Animated & Sound Sticker limits (2026 spec)
 const WHATSAPP_SIZE_PX = 512;
 const WHATSAPP_MAX_WEBP_BYTES = 488 * 1024; // <= 500 KB
-const WHATSAPP_MAX_DURATION_SEC = 10.0;
+const WHATSAPP_MAX_DURATION_SEC = 9.5;
 const WHATSAPP_MIN_DURATION_SEC = 0.5;
 
 app.use(express.json({ limit: '2mb' }));
@@ -421,6 +421,46 @@ function buildAudioFilterChain({ speed, volume, voiceEffect, effectiveDuration }
 }
 
 /**
+ * Mirrors Meta's StickerPackValidator checks for .opus files:
+ * - starts with "OggS" at offset 0 and "OpusHead" at offset 28
+ * - size > 0 and <= 256 KiB
+ * - exact Ogg granule duration <= 10,000 ms
+ */
+async function validateWhatsAppOpus(filePath) {
+  const buf = await fsp.readFile(filePath);
+  const size = buf.length;
+  if (size < 47 || size > 256 * 1024) {
+    return { valid: false, bytes: size, durationMs: -1 };
+  }
+  const oggs = buf.slice(0, 4).toString('ascii');
+  const opusHead = buf.slice(28, 36).toString('ascii');
+  if (oggs !== 'OggS' || opusHead !== 'OpusHead') {
+    return { valid: false, bytes: size, durationMs: -1 };
+  }
+  const preSkip = buf[38] | (buf[39] << 8);
+  let durationMs = -1;
+  for (let i = buf.length - 27; i >= 0; i--) {
+    if (
+      buf[i] === 0x4f && // 'O'
+      buf[i + 1] === 0x67 && // 'g'
+      buf[i + 2] === 0x67 && // 'g'
+      buf[i + 3] === 0x53 // 'S'
+    ) {
+      let granulePos = 0n;
+      for (let b = 7; b >= 0; b--) {
+        granulePos = (granulePos << 8n) | BigInt(buf[i + 6 + b]);
+      }
+      if (granulePos > BigInt(preSkip)) {
+        durationMs = Number(((granulePos - BigInt(preSkip)) * 1000n) / 48000n);
+      }
+      break;
+    }
+  }
+  const valid = durationMs > 0 && durationMs <= 10000;
+  return { valid, bytes: size, durationMs };
+}
+
+/**
  * Core asynchronous pipeline updating `jobState` with exact percentage (0..100) and human stage label.
  */
 async function executeStickerPipeline(params, jobState) {
@@ -520,6 +560,8 @@ async function executeStickerPipeline(params, jobState) {
   let mp3Url = null;
   let mp4Url = null;
   let opusBytes = 0;
+  let opusDurationMs = 0;
+  let opusValid = true;
   let mp4Bytes = 0;
   const opusFilename = 'som.opus';
   const mp3Filename = 'preview.mp3';
@@ -577,7 +619,10 @@ async function executeStickerPipeline(params, jobState) {
       25000
     );
 
-    opusBytes = (await fsp.stat(opusPath)).size;
+    const opusCheck = await validateWhatsAppOpus(opusPath);
+    opusBytes = opusCheck.bytes;
+    opusDurationMs = opusCheck.durationMs;
+    opusValid = opusCheck.valid;
     opusUrl = `/api/media/outputs/${jobId}/${opusFilename}`;
     mp3Url = `/api/media/outputs/${jobId}/${mp3Filename}`;
   } else {
@@ -749,8 +794,10 @@ async function executeStickerPipeline(params, jobState) {
       height: WHATSAPP_SIZE_PX,
       webpKb: Number((webpBytes / 1024).toFixed(1)),
       opusKb: opusBytes ? Number((opusBytes / 1024).toFixed(1)) : 0,
+      opusDurationMs: opusUrl ? opusDurationMs : 0,
+      opusValid: opusUrl ? opusValid : true,
       mp4Kb: mp4Bytes ? Number((mp4Bytes / 1024).toFixed(1)) : 0,
-      whatsappValid: webpBytes <= 500 * 1024 && opusBytes <= 256 * 1024,
+      whatsappValid: webpBytes <= 500 * 1024 && (!opusUrl || opusValid),
       durationSec: finalStickerDuration,
       fps: chosenProfile.fps,
       hasAudio: Boolean(opusUrl)
@@ -772,6 +819,17 @@ async function executeStickerPipeline(params, jobState) {
     specs: resultRecord.specs
   };
 }
+
+app.get('/download/zapsticker-som.apk', (_req, res) => {
+  const apkPath = path.join(__dirname, 'public', 'download', 'zapsticker-som.apk');
+  if (!fs.existsSync(apkPath)) {
+    return res.status(404).json({ error: 'APK ainda não disponível.' });
+  }
+  res.setHeader('Content-Type', 'application/vnd.android.package-archive');
+  res.setHeader('Content-Disposition', 'attachment; filename="ZapStickerSom.apk"');
+  res.setHeader('Cache-Control', 'no-cache');
+  return res.sendFile(apkPath);
+});
 
 app.get('/favicon.ico', (_req, res) => {
   res.status(204).end();

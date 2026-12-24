@@ -17,6 +17,9 @@ uploads/
 upload/
 photo-*
 Advansoftware/
+android/
+*.jks
+*.keystore
 .android/
 .gradle/
 .npm/

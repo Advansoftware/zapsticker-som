@@ -5,6 +5,9 @@ uploads/
 upload/
 photo-*
 Advansoftware/
+android/build/
+*.jks
+*.keystore
 .cache/
 .android/
 .gradle/

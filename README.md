@@ -1,20 +1,32 @@
-# ZapSticker Som — Criador Mobile-First de Figurinhas com Áudio para WhatsApp
+# ZapSticker Som — Figurinhas Animadas com Áudio para WhatsApp (Web + App Android Nativo)
 
-Aplicação web **mobile-first** com interface limpa e intuitiva (modo `Cortar no quadrado` / `Mostrar inteira` com fundo transparente quadriculado, ajuste por arraste e pinça com dois dedos, slider de `Zoom`, `Velocidade` `1x / 1,1x / 1,2x / 1,3x`, prévia `Ver o trecho` e barra verde interativa de corte até 10 segundos) para criar **figurinhas animadas com áudio integrado** para o WhatsApp:
+Estúdio **mobile-first** com interface intuitiva (ajuste por arraste e pinça, `Cortar no quadrado` / `Mostrar inteira`, `Velocidade` `1x–1,3x`, barra verde interativa de corte até **9,5s**, progresso real de **0% a 100%** em 4 etapas e retomada automática ao voltar para a aba) + **App Android nativo (`ZapStickerSom.apk`)** que implementa o `StickerContentProvider` oficial do WhatsApp (dez/2026) com suporte à coluna `sticker_sound_file_name` (`.opus`) para adicionar figurinhas animadas com som **em 1 toque direto na aba de figurinhas do WhatsApp**!
 
-- **Figurinha única com áudio (`figurinha-com-som.mp4` 512×512 H.264 + AAC `-use_editlist 0`)**: pronta para adicionar no WhatsApp pelo fluxo nativo **Figurinhas → `+ Criar` → Som original** e para compartilhar diretamente em um único arquivo (evitando o erro de mensagem vazia ao enviar múltiplos formatos separados).
-- **Figurinha animada oficial (`figurinha.webp` 512×512 < 500 KB)** com otimizador multi-pass automático + **som oficial (`som.opus` *gapless*, mono 32 kbps, ≤ 256 KB)** usando `aresample=48000:async=1:first_pts=0`.
-- **Pacotes `.wastickers` e `.zip` no padrão 2026**: incluem `tray.png` (`96×96`), `.webp`, `.opus` e `contents.json` com o campo `sound_file` (e pasta `prontas-para-whatsapp/` com os `.mp4` no `.zip`).
-- **Extras opcionais**: legenda na figurinha, efeitos de voz (*Original*, *Esquilo*, *Grave*, *Estourado*), gravação de voz pelo microfone ou troca de áudio.
+## Por que existe o App Android (`ZapStickerSom.apk`)?
 
-## Como adicionar no WhatsApp
+Navegadores (Chrome/Safari) não têm permissão no Android para injetar pacotes na bandeja de figurinhas do WhatsApp — compartilhar um `.mp4` numa conversa faz o WhatsApp enviá-lo como vídeo comum (`0:10`). Nosso app leve (**141 KB**) usa a API oficial `com.whatsapp.intent.action.ENABLE_STICKER_PACK` + `StickerContentProvider` (`com.whatsapp.sticker.READ`) para entregar:
 
-1. Escolha um vídeo da galeria, ajuste o quadrado/trecho e toque em **Usar esse trecho**.
-2. Toque na figurinha pronta para ver e ouvir imagem + áudio juntos.
-3. Toque em **1. Baixar figurinha c/ som no celular** (ou **Compartilhar direto pro WhatsApp**).
-4. No WhatsApp, abra uma conversa → **Figurinhas** → **`+ Criar`** → escolha o clipe salvo com **Som original** ativo e envie (depois toque na figurinha e em **Favoritar**).
+- **`.webp` animado `512×512` (≤ 500 KB)** com otimizador multi-pass automático e recorte sem travamento (`trim=start=0` + `-loop 1` + `shortest=1`);
+- **`.opus` *gapless* mono 32 kbps (≤ 256 KB, ≤ 10.000 ms)** validado byte a byte (`OggS`, `OpusHead`, `oggOpusDurationMs`);
+- **`contents.json`** oficial com `sound_file` (também disponível em `.wastickers` / `.zip`);
+- **Preenchimento automático** com 2 figurinhas animadas leves (`bonus_1.webp` / `bonus_2.webp`) enquanto o pack tem menos de 3 figurinhas próprias (requisito mínimo do WhatsApp), removidas automaticamente assim que você cria 3 ou mais.
 
-## Como executar localmente
+## Como instalar o App Android
+
+Baixe diretamente no celular:
+- **`https://zapsticker-som-669077701655.us-west2.run.app/download/zapsticker-som.apk`**
+
+## Como compilar o APK do zero
+
+O app Android em `android/` usa apenas APIs nativas do framework Android (sem dependências Gradle pesadas) e é compilado com `aapt2`, `javac`, `d8`, `zipalign` e `apksigner`:
+
+```bash
+bash android/build-apk.sh
+```
+
+O APK assinado é gerado em `public/download/zapsticker-som.apk`.
+
+## Como rodar o servidor localmente
 
 ```bash
 npm install
