@@ -4,7 +4,7 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 APP_DIR="${ROOT_DIR}/android/app"
 BUILD_DIR="${ROOT_DIR}/android/build"
-OUT_APK="${ROOT_DIR}/dist/ZapStickerSom-v2.0.0.apk"
+OUT_APK="${ROOT_DIR}/dist/ZapStickerSom-v3.0.0.apk"
 
 SDK_DIR="/opt/android-sdk"
 BUILD_TOOLS="${SDK_DIR}/build-tools/35.0.0"
@@ -34,13 +34,13 @@ fi
   --dir "${APP_DIR}/res" \
   -o "${BUILD_DIR}/compiled/res.zip"
 
-# 3. Link resources, manifest, and uncompressed assets (-0 webp -0 opus -0 png)
+# 3. Link resources, manifest, and uncompressed assets (-0 webp -0 opus -0 m4a -0 png -0 mp4)
 "${BUILD_TOOLS}/aapt2" link \
   -o "${BUILD_DIR}/unaligned.apk" \
   -I "${PLATFORM_JAR}" \
   --manifest "${APP_DIR}/AndroidManifest.xml" \
   -A "${APP_DIR}/assets" \
-  -0 webp -0 opus -0 png \
+  -0 webp -0 opus -0 m4a -0 png -0 mp4 \
   --min-sdk-version 26 \
   --target-sdk-version 34 \
   --auto-add-overlay \
@@ -73,7 +73,7 @@ EOF
 # 7. Align on 4-byte boundaries
 "${BUILD_TOOLS}/zipalign" -f -p 4 "${BUILD_DIR}/unaligned.apk" "${BUILD_DIR}/aligned.apk"
 
-# 8. Sign with apksigner (v1 + v2 + v3 schemes; disable v4 .idsig sidecar)
+# 8. Sign with apksigner (v2 + v3 schemes; disable v4 .idsig sidecar)
 "${BUILD_TOOLS}/apksigner" sign \
   --ks "${KEYSTORE}" \
   --ks-key-alias "${KEY_ALIAS}" \
@@ -90,8 +90,14 @@ ls -lh "${OUT_APK}"
 echo "=== APKSIGNER VERIFY ==="
 "${BUILD_TOOLS}/apksigner" verify --verbose "${OUT_APK}"
 
-echo "=== BADGING ==="
-"${BUILD_TOOLS}/aapt2" dump badging "${OUT_APK}" | head -n 20
+echo "=== BADGING & ZERO-INTERNET CHECK ==="
+BADGING="$("${BUILD_TOOLS}/aapt2" dump badging "${OUT_APK}")"
+echo "${BADGING}" | head -n 20
+if echo "${BADGING}" | grep -q "android.permission.INTERNET"; then
+  echo "ERROR: android.permission.INTERNET MUST NOT BE PRESENT in v3.0.0!"
+  exit 1
+fi
+echo "OFFLINE CHECK PASSED: android.permission.INTERNET is ABSENT!"
 
 echo "=== MANIFEST PROVIDER & QUERIES ==="
 "${BUILD_TOOLS}/aapt2" dump xmltree --file AndroidManifest.xml "${OUT_APK}" | grep -E "package=|versionCode|versionName|StickerContentProvider|com.whatsapp"
@@ -106,6 +112,7 @@ with zipfile.ZipFile(apk, "r") as z:
         "assets/defaults/bonus_1.webp",
         "assets/defaults/bonus_2.webp",
         "assets/defaults/default_tray.png",
+        "assets/defaults/demo_sample.mp4",
     ]
     for path in required_uncompressed:
         if path not in names:
@@ -125,4 +132,4 @@ with zipfile.ZipFile(apk, "r") as z:
         info = z.getinfo(path)
         print(f"UI ASSET {path}: size={info.file_size}")
 EOF
-echo "ALL APK CHECKS PASSED!"
+echo "ALL v3.0.0 APK CHECKS PASSED!"

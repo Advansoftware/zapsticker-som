@@ -13,8 +13,6 @@ import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
-import java.net.HttpURLConnection;
-import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -23,16 +21,20 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * Thread-safe persistent store for dynamic animated WhatsApp Sound Sticker packs.
- * Stores all WebP stickers, Opus sound files, tray icons, and packs.json atomically
- * under filesDir/sticker_packs/.
+ * Thread-safe persistent local store for dynamic animated WhatsApp Sound Sticker packs.
+ * Zero network code: stores WebP stickers, Opus/M4A sound files, tray icons, and packs.json
+ * atomically under filesDir/sticker_packs/<dirName>/.
+ *
+ * Uses automatic WhatsApp-facing `identifier` rotation (`<dirName>_r<revision>`) whenever
+ * modifying or re-pushing a pack that is already cached by WhatsApp, bypassing WhatsApp
+ * 2.25.9.78+'s permanent cache so new stickers ALWAYS appear immediately!
  */
 final class StickerStore {
     static final int MAX_PACKS = 10;
     static final int MAX_STICKERS_PER_PACK = 30;
     static final int MIN_STICKERS_FOR_WHATSAPP = 3;
     static final long MAX_WEBP_BYTES = 500L * 1024L;
-    static final long MAX_OPUS_BYTES = 256L * 1024L;
+    static final long MAX_SOUND_BYTES = 256L * 1024L;
     static final long MAX_TRAY_BYTES = 50L * 1024L;
     static final long MAX_SOUND_DURATION_MS = 10000L;
 
@@ -44,7 +46,7 @@ final class StickerStore {
 
     static final class StickerRecord {
         final String imageFileName;
-        final String soundFileName; // null when sticker has no sound
+        final String soundFileName; // .m4a or .opus, or null when sticker has no sound
         final String emojis;
         final String accessibilityText;
 
@@ -77,15 +79,19 @@ final class StickerStore {
     }
 
     static final class PackRecord {
-        final String identifier;
+        String identifier; // WhatsApp-facing ID (rotates when already cached by WhatsApp)
+        final String dirName; // Stable on-disk folder name under filesDir/sticker_packs/
+        int revision;
         String name;
         String publisher;
         String trayImageFile;
         String imageDataVersion;
         final List<StickerRecord> userStickers = new ArrayList<>();
 
-        PackRecord(String identifier, String name, String publisher, String trayImageFile, String imageDataVersion) {
+        PackRecord(String identifier, String dirName, int revision, String name, String publisher, String trayImageFile, String imageDataVersion) {
             this.identifier = identifier;
+            this.dirName = TextUtils.isEmpty(dirName) ? identifier : dirName;
+            this.revision = Math.max(1, revision);
             this.name = name;
             this.publisher = publisher;
             this.trayImageFile = trayImageFile;
@@ -95,6 +101,8 @@ final class StickerStore {
         JSONObject toJson() throws Exception {
             JSONObject o = new JSONObject();
             o.put("identifier", identifier);
+            o.put("dirName", dirName);
+            o.put("revision", revision);
             o.put("name", name);
             o.put("publisher", publisher);
             o.put("trayImageFile", trayImageFile);
@@ -108,8 +116,13 @@ final class StickerStore {
         }
 
         static PackRecord fromJson(JSONObject o) {
+            String id = o.optString("identifier", "zapsticker_som_1");
+            String dir = o.optString("dirName", id); // Backward compatible with v2.0.0 packs.json!
+            int rev = o.optInt("revision", 1);
             PackRecord pr = new PackRecord(
-                    o.optString("identifier", "zapsticker_som_1"),
+                    id,
+                    dir,
+                    rev,
                     o.optString("name", "ZapSticker Som"),
                     o.optString("publisher", "ZapSticker Som"),
                     o.optString("trayImageFile", DEFAULT_TRAY),
@@ -137,13 +150,15 @@ final class StickerStore {
         final int userCount;
         final int totalServedCount;
         final String imageDataVersion;
+        final boolean rotatedId;
 
-        AddResult(String packId, String packName, int userCount, int totalServedCount, String imageDataVersion) {
+        AddResult(String packId, String packName, int userCount, int totalServedCount, String imageDataVersion, boolean rotatedId) {
             this.packId = packId;
             this.packName = packName;
             this.userCount = userCount;
             this.totalServedCount = totalServedCount;
             this.imageDataVersion = imageDataVersion;
+            this.rotatedId = rotatedId;
         }
     }
 
@@ -158,8 +173,8 @@ final class StickerStore {
         return dir;
     }
 
-    private static File getPackDir(Context context, String packId) {
-        File dir = new File(getRootDir(context), packId);
+    private static File getPackDir(Context context, String dirName) {
+        File dir = new File(getRootDir(context), dirName);
         if (!dir.exists()) {
             //noinspection ResultOfMethodCallIgnored
             dir.mkdirs();
@@ -202,7 +217,7 @@ final class StickerStore {
     static PackRecord findPack(Context context, String packId) {
         if (!isSafeSegment(packId)) return null;
         for (PackRecord pr : loadPacks(context)) {
-            if (packId.equals(pr.identifier)) return pr;
+            if (packId.equals(pr.identifier) || packId.equals(pr.dirName)) return pr;
         }
         return null;
     }
@@ -220,6 +235,8 @@ final class StickerStore {
             for (PackRecord pr : packs) {
                 JSONObject o = new JSONObject();
                 o.put("identifier", pr.identifier);
+                o.put("dirName", pr.dirName);
+                o.put("revision", pr.revision);
                 o.put("name", pr.name);
                 o.put("publisher", pr.publisher);
                 o.put("imageDataVersion", pr.imageDataVersion);
@@ -295,7 +312,11 @@ final class StickerStore {
 
     static File resolveAssetFile(Context context, String packId, String fileName) {
         if (!isSafeSegment(packId) || !isSafeSegment(fileName)) return null;
-        File packDir = new File(getRootDir(context), packId);
+        PackRecord pr = findPack(context, packId);
+        String folder = pr != null ? pr.dirName : packId;
+        if (!isSafeSegment(folder)) return null;
+
+        File packDir = new File(getRootDir(context), folder);
         File target = new File(packDir, fileName);
         try {
             String dirCanon = packDir.getCanonicalPath() + File.separator;
@@ -308,39 +329,55 @@ final class StickerStore {
         return target;
     }
 
-    static AddResult addSticker(
+    /**
+     * Rotates a pack's WhatsApp-facing identifier if WhatsApp already cached the previous ID.
+     * Leaves all sticker files intact in `dirName` with zero file copying.
+     */
+    private static boolean rotateIdIfWhitelisted(Context context, PackRecord pack) {
+        if (WhitelistCheck.isWhitelistedInAnyInstalled(context, pack.identifier)) {
+            pack.revision = Math.max(1, pack.revision) + 1;
+            pack.identifier = pack.dirName + "_r" + pack.revision;
+            return true;
+        }
+        return false;
+    }
+
+    static AddResult addStickerFromLocalFiles(
             Context context,
             String targetPackId,
             String requestedPackName,
             String rawTitle,
-            String webpUrl,
-            String opusUrl,
-            String trayUrl,
+            File webpFile,
+            File soundFile,
+            File trayFileSrc,
             boolean createNewPack
     ) throws Exception {
-        if (TextUtils.isEmpty(webpUrl)) {
-            throw new IllegalArgumentException("URL da figurinha WebP ausente.");
+        if (webpFile == null || !webpFile.exists()) {
+            throw new IllegalArgumentException("Arquivo WebP da figurinha não encontrado.");
         }
 
-        // Download & validate binaries OUTSIDE lock first
-        byte[] webpBytes = downloadBytes(webpUrl, MAX_WEBP_BYTES + 1024);
+        byte[] webpBytes = readAllBytes(new FileInputStream(webpFile), MAX_WEBP_BYTES + 1024);
         validateWebp(webpBytes);
 
-        byte[] opusBytes = null;
-        if (!TextUtils.isEmpty(opusUrl)) {
-            opusBytes = downloadBytes(opusUrl, MAX_OPUS_BYTES + 1024);
-            validateOggOpus(opusBytes);
+        byte[] soundBytes = null;
+        String soundExt = null;
+        if (soundFile != null && soundFile.exists() && soundFile.length() > 0) {
+            soundBytes = readAllBytes(new FileInputStream(soundFile), MAX_SOUND_BYTES + 1024);
+            String lower = soundFile.getName().toLowerCase(Locale.US);
+            if (lower.endsWith(".opus")) {
+                validateOggOpus(soundBytes);
+                soundExt = ".opus";
+            } else {
+                validateM4a(soundBytes, -1);
+                soundExt = ".m4a";
+            }
         }
 
         byte[] trayBytes = null;
-        if (!TextUtils.isEmpty(trayUrl)) {
-            try {
-                byte[] candidate = downloadBytes(trayUrl, MAX_TRAY_BYTES);
-                if (isValidPng(candidate)) {
-                    trayBytes = candidate;
-                }
-            } catch (Exception ignored) {
-                trayBytes = null;
+        if (trayFileSrc != null && trayFileSrc.exists()) {
+            byte[] candidate = readAllBytes(new FileInputStream(trayFileSrc), MAX_TRAY_BYTES);
+            if (isValidPng(candidate)) {
+                trayBytes = candidate;
             }
         }
 
@@ -354,7 +391,8 @@ final class StickerStore {
 
             if (!createNewPack && !TextUtils.isEmpty(targetPackId)) {
                 for (PackRecord p : packs) {
-                    if (targetPackId.equals(p.identifier) && p.userStickers.size() < MAX_STICKERS_PER_PACK) {
+                    if ((targetPackId.equals(p.identifier) || targetPackId.equals(p.dirName))
+                            && p.userStickers.size() < MAX_STICKERS_PER_PACK) {
                         pack = p;
                         break;
                     }
@@ -365,38 +403,38 @@ final class StickerStore {
                 pack = packs.get(0);
             }
 
+            boolean rotated = false;
             if (pack == null) {
                 int nextNum = packs.size() + 1;
-                String newId = "zapsticker_som_" + nextNum;
-                while (idExists(packs, newId)) {
+                String baseDir = "zapsticker_som_" + nextNum;
+                while (dirOrIdExists(packs, baseDir)) {
                     nextNum++;
-                    newId = "zapsticker_som_" + nextNum;
+                    baseDir = "zapsticker_som_" + nextNum;
                 }
                 if (packs.size() >= MAX_PACKS) {
-                    // Reuse newest pack by trimming oldest entry if user hits WhatsApp's 10-pack cap
                     pack = packs.get(0);
                     if (pack.userStickers.size() >= MAX_STICKERS_PER_PACK) {
                         StickerRecord removed = pack.userStickers.remove(pack.userStickers.size() - 1);
-                        deleteStickerFiles(getPackDir(context, pack.identifier), removed);
+                        deleteStickerFiles(getPackDir(context, pack.dirName), removed);
                     }
+                    rotated = rotateIdIfWhitelisted(context, pack);
                 } else {
                     String displayPackName = cleanPackName;
                     if (displayPackName.equals("ZapSticker Som") && nextNum > 1) {
                         displayPackName = cleanPackName + " #" + nextNum;
                     }
-                    pack = new PackRecord(newId, displayPackName, "ZapSticker Som", DEFAULT_TRAY, "1");
+                    pack = new PackRecord(baseDir, baseDir, 1, displayPackName, "ZapSticker Som", DEFAULT_TRAY, "1");
                     packs.add(0, pack);
                 }
             } else {
-                // Keep chosen pack ordered first as the active pack
                 packs.remove(pack);
                 packs.add(0, pack);
+                rotated = rotateIdIfWhitelisted(context, pack);
             }
 
-            File packDir = getPackDir(context, pack.identifier);
+            File packDir = getPackDir(context, pack.dirName);
             ensureBundledDefaults(context, packDir);
 
-            // Save tray icon if missing or update from latest sticker
             File trayFile = new File(packDir, DEFAULT_TRAY);
             if (trayBytes != null) {
                 writeBytes(trayFile, trayBytes);
@@ -409,21 +447,20 @@ final class StickerStore {
             String webpName = "stk_" + stamp + "_" + slug + ".webp";
             writeBytes(new File(packDir, webpName), webpBytes);
 
-            String opusName = null;
-            if (opusBytes != null) {
-                opusName = "snd_" + stamp + "_" + slug + ".opus";
-                writeBytes(new File(packDir, opusName), opusBytes);
+            String soundName = null;
+            if (soundBytes != null && soundExt != null) {
+                soundName = "snd_" + stamp + "_" + slug + soundExt;
+                writeBytes(new File(packDir, soundName), soundBytes);
             }
 
             StickerRecord newSticker = new StickerRecord(
                     webpName,
-                    opusName,
-                    opusName != null ? "\uD83D\uDE02,\uD83D\uDD0A" : "\uD83D\uDE02,\u2728",
+                    soundName,
+                    soundName != null ? "\uD83D\uDE02,\uD83D\uDD0A" : "\uD83D\uDE02,\u2728",
                     safeTitle
             );
             pack.userStickers.add(0, newSticker);
 
-            // Keep pack within 30 stickers
             while (pack.userStickers.size() > MAX_STICKERS_PER_PACK) {
                 StickerRecord removed = pack.userStickers.remove(pack.userStickers.size() - 1);
                 deleteStickerFiles(packDir, removed);
@@ -433,7 +470,32 @@ final class StickerStore {
             savePacks(context, packs);
 
             int totalServed = getEffectiveStickersForPack(pack).size();
-            return new AddResult(pack.identifier, pack.name, pack.userStickers.size(), totalServed, pack.imageDataVersion);
+            return new AddResult(pack.identifier, pack.name, pack.userStickers.size(), totalServed, pack.imageDataVersion, rotated);
+        }
+    }
+
+    /**
+     * Prepares an existing pack for immediate WhatsApp import/refresh.
+     * Rotates its WhatsApp-facing ID if the previous ID is already cached in WhatsApp.
+     */
+    static AddResult preparePackForWhatsAppPush(Context context, String packId) throws Exception {
+        synchronized (LOCK) {
+            List<PackRecord> packs = loadPacks(context);
+            for (PackRecord pack : packs) {
+                if (!packId.equals(pack.identifier) && !packId.equals(pack.dirName)) continue;
+
+                File packDir = getPackDir(context, pack.dirName);
+                ensureBundledDefaults(context, packDir);
+
+                boolean rotated = rotateIdIfWhitelisted(context, pack);
+                if (rotated) {
+                    pack.imageDataVersion = bumpVersion(pack.imageDataVersion);
+                    savePacks(context, packs);
+                }
+                int totalServed = getEffectiveStickersForPack(pack).size();
+                return new AddResult(pack.identifier, pack.name, pack.userStickers.size(), totalServed, pack.imageDataVersion, rotated);
+            }
+            return null;
         }
     }
 
@@ -446,7 +508,7 @@ final class StickerStore {
         synchronized (LOCK) {
             List<PackRecord> packs = loadPacks(context);
             for (PackRecord p : packs) {
-                if (packId.equals(p.identifier)) {
+                if (packId.equals(p.identifier) || packId.equals(p.dirName)) {
                     p.name = clean;
                     p.imageDataVersion = bumpVersion(p.imageDataVersion);
                     try {
@@ -468,9 +530,9 @@ final class StickerStore {
             Iterator<PackRecord> pIt = packs.iterator();
             while (pIt.hasNext()) {
                 PackRecord p = pIt.next();
-                if (!packId.equals(p.identifier)) continue;
+                if (!packId.equals(p.identifier) && !packId.equals(p.dirName)) continue;
 
-                File packDir = new File(getRootDir(context), p.identifier);
+                File packDir = new File(getRootDir(context), p.dirName);
                 boolean found = false;
                 Iterator<StickerRecord> sIt = p.userStickers.iterator();
                 while (sIt.hasNext()) {
@@ -488,6 +550,7 @@ final class StickerStore {
                     deleteRecursive(packDir);
                     pIt.remove();
                 } else {
+                    rotateIdIfWhitelisted(context, p);
                     p.imageDataVersion = bumpVersion(p.imageDataVersion);
                 }
 
@@ -510,8 +573,8 @@ final class StickerStore {
             boolean removed = false;
             while (it.hasNext()) {
                 PackRecord p = it.next();
-                if (packId.equals(p.identifier)) {
-                    deleteRecursive(new File(getRootDir(context), p.identifier));
+                if (packId.equals(p.identifier) || packId.equals(p.dirName)) {
+                    deleteRecursive(new File(getRootDir(context), p.dirName));
                     it.remove();
                     removed = true;
                     break;
@@ -556,9 +619,9 @@ final class StickerStore {
         target.delete();
     }
 
-    private static boolean idExists(List<PackRecord> packs, String id) {
+    private static boolean dirOrIdExists(List<PackRecord> packs, String candidate) {
         for (PackRecord p : packs) {
-            if (id.equals(p.identifier)) return true;
+            if (candidate.equals(p.dirName) || candidate.equals(p.identifier)) return true;
         }
         return false;
     }
@@ -594,39 +657,21 @@ final class StickerStore {
         }
     }
 
-    private static byte[] downloadBytes(String urlStr, long maxBytes) throws Exception {
-        HttpURLConnection conn = null;
-        try {
-            URL url = new URL(urlStr);
-            conn = (HttpURLConnection) url.openConnection();
-            conn.setConnectTimeout(15000);
-            conn.setReadTimeout(25000);
-            conn.setInstanceFollowRedirects(true);
-            int code = conn.getResponseCode();
-            if (code < 200 || code >= 300) {
-                throw new IOException("Falha ao baixar midia (HTTP " + code + ").");
-            }
-            try (InputStream is = conn.getInputStream()) {
-                return readAllBytes(is, maxBytes);
-            }
-        } finally {
-            if (conn != null) conn.disconnect();
-        }
-    }
-
     private static byte[] readAllBytes(InputStream is, long maxBytes) throws IOException {
-        ByteArrayOutputStream bos = new ByteArrayOutputStream();
-        byte[] buf = new byte[8192];
-        int n;
-        long total = 0;
-        while ((n = is.read(buf)) != -1) {
-            total += n;
-            if (total > maxBytes) {
-                throw new IOException("Arquivo excede o limite permitido pelo WhatsApp.");
+        try (InputStream in = is) {
+            ByteArrayOutputStream bos = new ByteArrayOutputStream();
+            byte[] buf = new byte[8192];
+            int n;
+            long total = 0;
+            while ((n = in.read(buf)) != -1) {
+                total += n;
+                if (total > maxBytes) {
+                    throw new IOException("Arquivo excede o limite permitido pelo WhatsApp.");
+                }
+                bos.write(buf, 0, n);
             }
-            bos.write(buf, 0, n);
+            return bos.toByteArray();
         }
-        return bos.toByteArray();
     }
 
     private static boolean isValidPng(byte[] bytes) {
@@ -634,15 +679,15 @@ final class StickerStore {
         return (bytes[0] & 0xFF) == 0x89 && bytes[1] == 'P' && bytes[2] == 'N' && bytes[3] == 'G';
     }
 
-    private static void validateWebp(byte[] bytes) {
+    static void validateWebp(byte[] bytes) {
         if (bytes == null || bytes.length < 20) {
-            throw new IllegalArgumentException("Arquivo WebP vazio ou invalido.");
+            throw new IllegalArgumentException("Arquivo WebP vazio ou inválido.");
         }
         if (bytes.length > MAX_WEBP_BYTES) {
             throw new IllegalArgumentException("Figurinha excedeu 500 KB (" + (bytes.length / 1024) + " KB).");
         }
         if (!startsWith(bytes, 0, "RIFF") || !startsWith(bytes, 8, "WEBP")) {
-            throw new IllegalArgumentException("Formato WebP invalido.");
+            throw new IllegalArgumentException("Formato WebP inválido.");
         }
         int anmfCount = 0;
         int offset = 12;
@@ -665,15 +710,71 @@ final class StickerStore {
         }
     }
 
-    private static void validateOggOpus(byte[] bytes) {
-        if (bytes == null || bytes.length < 47) {
-            throw new IllegalArgumentException("Audio Opus invalido ou muito curto.");
+    static void validateM4a(byte[] bytes, long knownDurationMs) {
+        if (bytes == null || bytes.length < 32) {
+            throw new IllegalArgumentException("Áudio M4A inválido ou vazio.");
         }
-        if (bytes.length > MAX_OPUS_BYTES) {
-            throw new IllegalArgumentException("Audio Opus excedeu 256 KB.");
+        if (bytes.length > MAX_SOUND_BYTES) {
+            throw new IllegalArgumentException("Áudio M4A excedeu 256 KB.");
+        }
+        if (!startsWith(bytes, 4, "ftyp")) {
+            throw new IllegalArgumentException("Cabeçalho M4A (ftyp) inválido.");
+        }
+        int[] moov = findBox(bytes, 0, bytes.length, "moov");
+        if (moov == null) {
+            throw new IllegalArgumentException("Áudio M4A sem atom moov.");
+        }
+        int offset = moov[0];
+        while (offset < moov[1]) {
+            int[] trak = findBox(bytes, offset, moov[1], "trak");
+            if (trak == null) break;
+            if (findBox(bytes, trak[0], trak[1], "edts") != null) {
+                throw new IllegalArgumentException("Áudio M4A contém edit list (edts), recusado pelo WhatsApp.");
+            }
+            offset = trak[1];
+        }
+        if (knownDurationMs > 0 && knownDurationMs > MAX_SOUND_DURATION_MS) {
+            throw new IllegalArgumentException("Duração do som excedeu 10 segundos.");
+        }
+    }
+
+    private static int[] findBox(byte[] bytes, int start, int end, String type) {
+        int offset = start;
+        while (offset + 8 <= end) {
+            long size = readUInt32BE(bytes, offset);
+            int headerSize = 8;
+            if (size == 1) {
+                if (offset + 16 > end) return null;
+                size = (readUInt32BE(bytes, offset + 8) << 32) | readUInt32BE(bytes, offset + 12);
+                headerSize = 16;
+            } else if (size == 0) {
+                size = end - offset;
+            }
+            if (size < headerSize || offset + size > end) return null;
+            if (startsWith(bytes, offset + 4, type)) {
+                return new int[]{offset + headerSize, (int) (offset + size)};
+            }
+            offset += (int) size;
+        }
+        return null;
+    }
+
+    private static long readUInt32BE(byte[] b, int o) {
+        return ((b[o] & 0xFFL) << 24)
+                | ((b[o + 1] & 0xFFL) << 16)
+                | ((b[o + 2] & 0xFFL) << 8)
+                | (b[o + 3] & 0xFFL);
+    }
+
+    static void validateOggOpus(byte[] bytes) {
+        if (bytes == null || bytes.length < 47) {
+            throw new IllegalArgumentException("Áudio Opus inválido ou muito curto.");
+        }
+        if (bytes.length > MAX_SOUND_BYTES) {
+            throw new IllegalArgumentException("Áudio Opus excedeu 256 KB.");
         }
         if (!startsWith(bytes, 0, "OggS") || !startsWith(bytes, 28, "OpusHead")) {
-            throw new IllegalArgumentException("Cabecalho Ogg Opus invalido.");
+            throw new IllegalArgumentException("Cabeçalho Ogg Opus inválido.");
         }
         int preSkip = (bytes[38] & 0xFF) | ((bytes[39] & 0xFF) << 8);
         long durMs = -1;
@@ -690,7 +791,7 @@ final class StickerStore {
             }
         }
         if (durMs <= 0 || durMs > MAX_SOUND_DURATION_MS) {
-            throw new IllegalArgumentException("Duracao do som invalida (" + durMs + " ms). Maximo: 10s.");
+            throw new IllegalArgumentException("Duração do som inválida (" + durMs + " ms). Máximo: 10s.");
         }
     }
 
@@ -712,7 +813,6 @@ final class StickerStore {
 
     private static String sanitizeAccessibilityLabel(String raw) {
         if (TextUtils.isEmpty(raw)) return "Figurinha animada com som";
-        // Strip non-basic symbols / emojis as recommended by Meta's accessibility_text guide
         String clean = raw.replaceAll("[^a-zA-Z0-9\\u00C0-\\u00FF ,.!?'-]", "").trim();
         if (clean.isEmpty()) return "Figurinha animada com som";
         return clean.length() > 120 ? clean.substring(0, 120) : clean;

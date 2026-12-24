@@ -1,10 +1,6 @@
 'use strict';
 
 (() => {
-  const API_BASE = 'https://zapsticker-som-669077701655.us-west2.run.app';
-  const MAX_CLIP_SEC = 9.5;
-  const MIN_CLIP_SEC = 0.8;
-
   // Light-dismiss fallback for <dialog closedby="any">
   if (typeof HTMLDialogElement !== 'undefined' && !('closedBy' in HTMLDialogElement.prototype)) {
     const isOutside = (e, dialog) => {
@@ -21,6 +17,9 @@
       });
     }
   }
+
+  const MAX_CLIP_SEC = 9.5;
+  const MIN_CLIP_SEC = 0.8;
 
   const bridge =
     window.AndroidStickerBridge &&
@@ -47,24 +46,14 @@
     }
   }
 
-  const STORAGE_KEYS = {
-    activeJob: 'zapsticker_v2_active_job',
-    lastResult: 'zapsticker_v2_last_result'
-  };
-
   const state = {
     view: 'home', // 'home' | 'editor' | 'result' | 'packs'
-    localObjectUrl: null,
-    localFile: null,
-    videoInfo: null, // uploaded server metadata { mediaId, mediaUrl, duration, width, height, hasAudio, originalName }
-    uploadPromise: null,
-    uploadDone: false,
-    uploadError: null,
-    duration: 5,
+    duration: 4,
     width: 512,
     height: 512,
+    hasAudio: true,
     originalName: 'Figurinha',
-    customAudio: null,
+    hasCustomAudio: false,
     fitMode: 'cover',
     zoom: 1,
     panX: 0,
@@ -73,9 +62,11 @@
     shape: 'rounded',
     textStyle: 'meme',
     startTime: 0,
-    endTime: 5,
+    endTime: 4,
     audioEnabled: true,
     activeTool: null,
+    processing: false,
+    micRecording: false,
     currentResult: null,
     packs: [],
     targetPackId: null,
@@ -84,12 +75,7 @@
     playingLocalKey: null,
     pendingRenamePackId: null,
     pendingDeleteAction: null,
-    micRecorder: null,
-    micChunks: [],
-    hintTimer: null,
-    filmstripJobToken: 0,
-    activeJobId: null,
-    pollTimer: null
+    hintTimer: null
   };
 
   const el = {
@@ -113,13 +99,12 @@
     viewResult: document.getElementById('view-result'),
     viewPacks: document.getElementById('view-packs'),
 
-    inputVideoFile: document.getElementById('input-video-file'),
-    inputCameraFile: document.getElementById('input-camera-file'),
+    btnPickVideo: document.getElementById('btn-pick-video'),
+    btnRecordVideo: document.getElementById('btn-record-video'),
     btnLoadDemo: document.getElementById('btn-load-demo'),
     homeLoadingWrap: document.getElementById('home-loading-wrap'),
     homeLoadingLabel: document.getElementById('home-loading-label'),
     homeLoadingBar: document.getElementById('home-loading-bar'),
-    homeLoadingPct: document.getElementById('home-loading-pct'),
 
     recentSection: document.getElementById('recent-section'),
     recentScroller: document.getElementById('recent-scroller'),
@@ -134,9 +119,6 @@
     stageSoundLabel: document.getElementById('stage-sound-label'),
     stageZoomBadge: document.getElementById('stage-zoom-badge'),
     gestureHint: document.getElementById('gesture-hint'),
-    uploadSyncBar: document.getElementById('upload-sync-bar'),
-    uploadSyncDot: document.getElementById('upload-sync-dot'),
-    uploadSyncText: document.getElementById('upload-sync-text'),
 
     zoomRow: document.getElementById('zoom-row'),
     rangeZoom: document.getElementById('range-zoom'),
@@ -146,7 +128,7 @@
     previewSliceText: document.getElementById('preview-slice-text'),
 
     timelineTrack: document.getElementById('timeline-track'),
-    trimFilmstrip: document.getElementById('trim-filmstrip'),
+    trimFilmstripImg: document.getElementById('trim-filmstrip-img'),
     trimMaskLeft: document.getElementById('trim-mask-left'),
     trimMaskRight: document.getElementById('trim-mask-right'),
     trimPlayhead: document.getElementById('trim-playhead'),
@@ -165,7 +147,7 @@
     inputBottomText: document.getElementById('input-bottom-text'),
     btnRecordMic: document.getElementById('btn-record-mic'),
     micBtnLabel: document.getElementById('mic-btn-label'),
-    inputCustomAudio: document.getElementById('input-custom-audio'),
+    btnPickAudio: document.getElementById('btn-pick-audio'),
     customAudioRow: document.getElementById('custom-audio-row'),
     customAudioLabel: document.getElementById('custom-audio-label'),
     btnClearAudio: document.getElementById('btn-clear-audio'),
@@ -224,12 +206,6 @@
     return Math.min(max, Math.max(min, v));
   }
 
-  function absApiUrl(rel) {
-    if (!rel) return null;
-    if (/^https?:\/\//i.test(rel)) return rel;
-    return `${API_BASE}${rel.startsWith('/') ? '' : '/'}${rel}`;
-  }
-
   function announce(msg) {
     if (el.announcer) el.announcer.textContent = msg;
   }
@@ -245,22 +221,6 @@
   }
 
   el.btnDismissError.addEventListener('click', clearError);
-
-  function saveJson(key, val) {
-    try {
-      if (val === null || val === undefined) localStorage.removeItem(key);
-      else localStorage.setItem(key, JSON.stringify(val));
-    } catch (_e) {}
-  }
-
-  function loadJson(key) {
-    try {
-      const raw = localStorage.getItem(key);
-      return raw ? JSON.parse(raw) : null;
-    } catch (_e) {
-      return null;
-    }
-  }
 
   function stopLocalPackAudio() {
     el.localPackAudio.pause();
@@ -323,27 +283,12 @@
     updateBackFlag();
   }
 
-  // Native back button handler
   window.__handleAndroidBack = () => {
-    if (el.dialogConfirmDelete.open) {
-      el.dialogConfirmDelete.close();
-      return;
-    }
-    if (el.dialogRenamePack.open) {
-      el.dialogRenamePack.close();
-      return;
-    }
-    if (el.dialogPackPicker.open) {
-      el.dialogPackPicker.close();
-      return;
-    }
-    if (state.view === 'result') {
-      switchView('editor');
-      return;
-    }
-    if (state.view === 'editor' || state.view === 'packs') {
-      switchView('home');
-    }
+    if (el.dialogConfirmDelete.open) { el.dialogConfirmDelete.close(); return; }
+    if (el.dialogRenamePack.open) { el.dialogRenamePack.close(); return; }
+    if (el.dialogPackPicker.open) { el.dialogPackPicker.close(); return; }
+    if (state.view === 'result') { switchView('editor'); return; }
+    if (state.view === 'editor' || state.view === 'packs') { switchView('home'); }
   };
 
   [el.dialogPackPicker, el.dialogRenamePack, el.dialogConfirmDelete].forEach((dlg) => {
@@ -353,66 +298,104 @@
     });
   });
 
-  // Navigation listeners
+  // NAVIGATION
   el.navTabs.forEach((tab) => {
     tab.addEventListener('click', () => {
       hapticTick();
       switchView(tab.dataset.nav);
     });
   });
-
   el.btnHeaderBack.addEventListener('click', () => {
     hapticTick();
     if (state.view === 'result') switchView('editor');
     else switchView('home');
   });
-
-  el.btnHeaderPacks.addEventListener('click', () => {
-    hapticTick();
-    switchView('packs');
-  });
-
-  el.btnSeeAllPacks.addEventListener('click', () => {
-    hapticTick();
-    switchView('packs');
-  });
-
-  el.btnEmptyGoCreate.addEventListener('click', () => {
-    hapticTick();
-    switchView('home');
-  });
-
+  el.btnHeaderPacks.addEventListener('click', () => { hapticTick(); switchView('packs'); });
+  el.btnSeeAllPacks.addEventListener('click', () => { hapticTick(); switchView('packs'); });
+  el.btnEmptyGoCreate.addEventListener('click', () => { hapticTick(); switchView('home'); });
   el.btnCancelEditor.addEventListener('click', () => {
     hapticTick();
     el.editorVideo.pause();
     switchView('home');
   });
-
-  el.btnCreateAnother.addEventListener('click', () => {
-    hapticTick();
-    switchView('home');
-  });
-
+  el.btnCreateAnother.addEventListener('click', () => { hapticTick(); switchView('home'); });
   el.btnBackToEditor.addEventListener('click', () => {
     hapticTick();
     switchView('editor');
     playPreviewSlice();
   });
 
-  // Load app & WhatsApp status from Android bridge
+  // HOME NATIVE MEDIA PICKERS
+  el.btnPickVideo.addEventListener('click', () => {
+    hapticTick();
+    clearError();
+    if (bridge) bridge.pickVideo();
+    else showError('Abra este app no Android para selecionar vídeos da galeria.');
+  });
+
+  el.btnRecordVideo.addEventListener('click', () => {
+    hapticTick();
+    clearError();
+    if (bridge) bridge.recordVideo();
+    else showError('Abra este app no Android para gravar vídeos.');
+  });
+
+  el.btnLoadDemo.addEventListener('click', () => {
+    hapticTick();
+    clearError();
+    if (!bridge) {
+      showError('Abra este app no Android para testar o exemplo offline.');
+      return;
+    }
+    el.homeLoadingWrap.hidden = false;
+    el.homeLoadingLabel.textContent = 'Abrindo exemplo offline...';
+    el.homeLoadingBar.removeAttribute('value');
+    bridge.loadDemoVideo();
+  });
+
+  window.__onLocalVideoReady = (info) => {
+    el.homeLoadingWrap.hidden = true;
+    if (!info || !info.ok) {
+      showError((info && info.error) || 'Não foi possível ler o vídeo escolhido.');
+      return;
+    }
+
+    state.duration = Math.max(0.4, Number(info.duration) || 4);
+    state.width = Number(info.width) || 512;
+    state.height = Number(info.height) || 512;
+    state.hasAudio = Boolean(info.hasAudio);
+    state.originalName = info.title || 'Figurinha';
+    state.hasCustomAudio = false;
+
+    resetEditorControls();
+    switchView('editor');
+
+    el.editorVideo.src = info.videoUrl;
+    el.editorVideo.onloadedmetadata = () => playPreviewSlice();
+    if (info.filmstripUrl) {
+      el.trimFilmstripImg.src = info.filmstripUrl;
+      el.trimFilmstripImg.hidden = false;
+    } else {
+      el.trimFilmstripImg.hidden = true;
+    }
+    updateStageTransform();
+    renderTrimmerUI();
+  };
+
+  // APP STATUS & OFFLINE PACKS
   function refreshAppStatus() {
     if (!bridge) {
-      el.waStatusText.textContent = 'Prévia local';
+      el.waStatusText.textContent = '100% offline';
       return;
     }
     try {
       const info = JSON.parse(bridge.getAppStatusJson() || '{}');
       if (info.whatsappInstalled) {
         el.waStatusChip.classList.remove('is-missing');
-        el.waStatusText.textContent = 'WhatsApp pronto';
+        el.waStatusText.textContent = 'Offline · WA pronto';
       } else {
         el.waStatusChip.classList.add('is-missing');
-        el.waStatusText.textContent = 'WhatsApp ausente';
+        el.waStatusText.textContent = 'WA ausente';
       }
     } catch (_e) {}
   }
@@ -448,10 +431,13 @@
 
   function syncDefaultDestination() {
     if (state.createNewPackFlag) return;
-    if (state.targetPackId && state.packs.some((p) => p.identifier === state.targetPackId)) {
-      const found = state.packs.find((p) => p.identifier === state.targetPackId);
-      state.targetPackName = found.name;
-      return;
+    if (state.targetPackId) {
+      const found = state.packs.find((p) => p.identifier === state.targetPackId || p.dirName === state.targetPackId);
+      if (found) {
+        state.targetPackId = found.identifier;
+        state.targetPackName = found.name;
+        return;
+      }
     }
     const available = state.packs.find((p) => p.userCount < p.maxCount);
     if (available) {
@@ -516,21 +502,16 @@
   function playLocalSticker(st, key, cardEl) {
     hapticTick();
     if (!st.hasAudio || !st.soundUrl) return;
-
     if (state.playingLocalKey === key && !el.localPackAudio.paused) {
       stopLocalPackAudio();
       return;
     }
-
     stopLocalPackAudio();
     state.playingLocalKey = key;
     if (cardEl) cardEl.classList.add('is-playing');
-
     el.localPackAudio.src = st.soundUrl;
     el.localPackAudio.currentTime = 0;
-    el.localPackAudio.play().catch(() => {
-      stopLocalPackAudio();
-    });
+    el.localPackAudio.play().catch(() => stopLocalPackAudio());
   }
 
   el.localPackAudio.addEventListener('ended', stopLocalPackAudio);
@@ -582,7 +563,7 @@
       countSpan.textContent = `${pack.userCount}/${pack.maxCount}`;
       const badge = document.createElement('span');
       badge.className = `pack-badge${pack.whitelisted ? ' is-added' : ''}`;
-      badge.textContent = pack.whitelisted ? 'No WhatsApp' : 'Pronto';
+      badge.textContent = pack.whitelisted ? 'No WhatsApp' : 'Atualizar pendente';
       subRow.append(countSpan, badge);
       info.append(nameRow, subRow);
 
@@ -642,15 +623,23 @@
       const actions = document.createElement('div');
       actions.className = 'pack-footer-actions';
 
+      // Always allow pushing/refreshing the pack straight into WhatsApp (rotates ID automatically!)
       const pushBtn = document.createElement('button');
       pushBtn.type = 'button';
       pushBtn.className = 'btn-primary flex-1';
-      pushBtn.textContent = pack.whitelisted ? 'Abrir no WhatsApp' : 'Enviar ao WhatsApp';
+      pushBtn.textContent = pack.whitelisted ? 'Atualizar no WhatsApp' : 'Enviar ao WhatsApp';
       pushBtn.addEventListener('click', () => {
         hapticTick();
-        if (!bridge) return;
-        if (pack.whitelisted) bridge.openWhatsApp();
-        else bridge.pushPackToWhatsApp(pack.identifier);
+        if (bridge) bridge.pushPackToWhatsApp(pack.identifier);
+      });
+
+      const openBtn = document.createElement('button');
+      openBtn.type = 'button';
+      openBtn.className = 'btn-secondary compact';
+      openBtn.textContent = 'Abrir';
+      openBtn.addEventListener('click', () => {
+        hapticTick();
+        if (bridge) bridge.openWhatsApp();
       });
 
       const delPackBtn = document.createElement('button');
@@ -668,191 +657,14 @@
         );
       });
 
-      actions.append(pushBtn, delPackBtn);
+      actions.append(pushBtn, ...(pack.whitelisted ? [openBtn] : []), delPackBtn);
       card.append(top, grid, actions);
       el.packsList.appendChild(card);
     });
   }
 
-  // UPLOAD HELPER (runs silently in background after instant local preview!)
-  function uploadMediaToApi(file, kind = 'video', onProgress) {
-    return new Promise((resolve, reject) => {
-      const fd = new FormData();
-      fd.append('media', file);
-      fd.append('kind', kind);
-
-      const xhr = new XMLHttpRequest();
-      xhr.open('POST', `${API_BASE}/api/upload`);
-
-      xhr.upload.addEventListener('progress', (e) => {
-        if (e.lengthComputable && typeof onProgress === 'function') {
-          onProgress(Math.round((e.loaded / e.total) * 100));
-        }
-      });
-
-      xhr.addEventListener('load', () => {
-        try {
-          const data = JSON.parse(xhr.responseText || '{}');
-          if (xhr.status >= 200 && xhr.status < 300) resolve(data);
-          else reject(new Error(data.error || 'Erro ao enviar vídeo.'));
-        } catch (_e) {
-          reject(new Error('Resposta inválida do servidor de mídia.'));
-        }
-      });
-
-      xhr.addEventListener('error', () => {
-        reject(new Error('Sem conexão com o servidor. Verifique sua internet.'));
-      });
-
-      xhr.send(fd);
-    });
-  }
-
-  function setUploadSyncUi(mode, text) {
-    if (mode === 'hidden') {
-      el.uploadSyncBar.hidden = true;
-      return;
-    }
-    el.uploadSyncBar.hidden = false;
-    el.uploadSyncDot.classList.toggle('is-busy', mode === 'busy');
-    el.uploadSyncText.textContent = text;
-  }
-
-  function cleanupLocalObjectUrl() {
-    if (state.localObjectUrl) {
-      URL.revokeObjectURL(state.localObjectUrl);
-      state.localObjectUrl = null;
-    }
-  }
-
-  function openPickedLocalVideo(file) {
-    if (!file) return;
-    hapticTick();
-    clearError();
-    cleanupLocalObjectUrl();
-
-    state.localFile = file;
-    state.localObjectUrl = URL.createObjectURL(file);
-    state.videoInfo = null;
-    state.uploadDone = false;
-    state.uploadError = null;
-    state.originalName = (file.name || 'Figurinha').replace(/[.][a-z0-9]+$/i, '');
-    state.duration = 5;
-    state.width = 512;
-    state.height = 512;
-
-    resetEditorControls();
-    switchView('editor');
-
-    el.editorVideo.src = state.localObjectUrl;
-    el.editorVideo.onloadedmetadata = () => {
-      if (Number.isFinite(el.editorVideo.duration) && el.editorVideo.duration > 0.2) {
-        state.duration = Number(el.editorVideo.duration.toFixed(2));
-        state.width = el.editorVideo.videoWidth || 512;
-        state.height = el.editorVideo.videoHeight || 512;
-        state.startTime = 0;
-        state.endTime = Math.min(state.duration, MAX_CLIP_SEC);
-        updateStageTransform();
-        renderTrimmerUI();
-        extractFilmstripFrames(state.localObjectUrl, state.duration);
-        playPreviewSlice();
-      }
-    };
-
-    // Fallback if Android WebView fails to decode local container directly
-    el.editorVideo.onerror = () => {
-      if (state.videoInfo && state.videoInfo.mediaUrl) {
-        const remote = absApiUrl(state.videoInfo.mediaUrl);
-        if (el.editorVideo.src !== remote) {
-          el.editorVideo.src = remote;
-          extractFilmstripFrames(remote, state.videoInfo.duration);
-        }
-      }
-    };
-
-    setUploadSyncUi('busy', 'Preparando vídeo (0%)...');
-    state.uploadPromise = uploadMediaToApi(file, 'video', (pct) => {
-      if (!state.uploadDone) {
-        setUploadSyncUi('busy', `Preparando vídeo (${pct}%)...`);
-      }
-    })
-      .then((info) => {
-        state.videoInfo = info;
-        state.uploadDone = true;
-        state.duration = info.duration || state.duration;
-        state.width = info.width || state.width;
-        state.height = info.height || state.height;
-        if (state.endTime > state.duration) state.endTime = state.duration;
-        setUploadSyncUi('ready', 'Vídeo pronto para criar ✓');
-        renderTrimmerUI();
-        return info;
-      })
-      .catch((err) => {
-        state.uploadError = err;
-        setUploadSyncUi('hidden', '');
-        showError(err.message);
-        throw err;
-      });
-  }
-
-  el.inputVideoFile.addEventListener('change', (e) => {
-    const f = e.target.files && e.target.files[0];
-    e.target.value = '';
-    if (f) openPickedLocalVideo(f);
-  });
-
-  el.inputCameraFile.addEventListener('change', (e) => {
-    const f = e.target.files && e.target.files[0];
-    e.target.value = '';
-    if (f) openPickedLocalVideo(f);
-  });
-
-  el.btnLoadDemo.addEventListener('click', async () => {
-    hapticTick();
-    clearError();
-    el.btnLoadDemo.disabled = true;
-    el.homeLoadingWrap.hidden = false;
-    el.homeLoadingLabel.textContent = 'Abrindo vídeo exemplo...';
-    el.homeLoadingBar.removeAttribute('value');
-    el.homeLoadingPct.textContent = '';
-
-    try {
-      const resp = await fetch(`${API_BASE}/api/demo-video`, { method: 'POST' });
-      const info = await resp.json();
-      if (!resp.ok) throw new Error(info.error || 'Falha ao abrir exemplo.');
-
-      cleanupLocalObjectUrl();
-      state.localFile = null;
-      state.videoInfo = info;
-      state.uploadPromise = Promise.resolve(info);
-      state.uploadDone = true;
-      state.uploadError = null;
-      state.duration = info.duration || 4.2;
-      state.width = info.width || 720;
-      state.height = info.height || 1280;
-      state.originalName = 'Exemplo';
-
-      resetEditorControls();
-      switchView('editor');
-      const remoteUrl = absApiUrl(info.mediaUrl);
-      el.editorVideo.src = remoteUrl;
-      el.editorVideo.onloadedmetadata = () => {
-        playPreviewSlice();
-      };
-      setUploadSyncUi('ready', 'Vídeo exemplo pronto ✓');
-      updateStageTransform();
-      renderTrimmerUI();
-      extractFilmstripFrames(remoteUrl, state.duration);
-    } catch (err) {
-      showError(err.message);
-    } finally {
-      el.btnLoadDemo.disabled = false;
-      el.homeLoadingWrap.hidden = true;
-    }
-  });
-
+  // EDITOR CONTROLS
   function resetEditorControls() {
-    state.customAudio = null;
     state.fitMode = 'cover';
     state.zoom = 1;
     state.panX = 0;
@@ -862,7 +674,8 @@
     state.textStyle = 'meme';
     state.startTime = 0;
     state.endTime = Math.min(state.duration, MAX_CLIP_SEC);
-    state.audioEnabled = true;
+    state.audioEnabled = state.hasAudio;
+    state.processing = false;
 
     const rFit = document.querySelector('input[name="fitMode"][value="cover"]');
     if (rFit) rFit.checked = true;
@@ -889,28 +702,26 @@
     updateSoundUI();
     closeAllToolDrawers();
     showGestureHintBriefly();
-    clearFilmstrip();
   }
 
   function showGestureHintBriefly() {
     el.gestureHint.classList.remove('is-faded');
     clearTimeout(state.hintTimer);
-    state.hintTimer = setTimeout(() => {
-      el.gestureHint.classList.add('is-faded');
-    }, 3400);
+    state.hintTimer = setTimeout(() => el.gestureHint.classList.add('is-faded'), 3200);
   }
 
   function updateSubmitLabel() {
-    if (state.activeJobId) return;
-    el.btnSubmitSticker.textContent = state.audioEnabled
+    if (state.processing) return;
+    el.btnSubmitSticker.textContent = (state.audioEnabled && (state.hasAudio || state.hasCustomAudio))
       ? 'Criar figurinha com som'
       : 'Criar figurinha animada';
   }
 
   function updateSoundUI() {
-    el.btnStageSound.setAttribute('aria-pressed', String(state.audioEnabled));
-    el.stageSoundLabel.textContent = state.audioEnabled ? 'Com som' : 'Sem som';
-    el.editorVideo.muted = !state.audioEnabled;
+    const active = state.audioEnabled && (state.hasAudio || state.hasCustomAudio);
+    el.btnStageSound.setAttribute('aria-pressed', String(active));
+    el.stageSoundLabel.textContent = active ? 'Com som' : 'Sem som';
+    el.editorVideo.muted = !active;
     updateSubmitLabel();
   }
 
@@ -955,70 +766,6 @@
   el.editorVideo.addEventListener('pause', () => setSlicePlayingUi(false));
   el.editorVideo.addEventListener('play', () => setSlicePlayingUi(true));
 
-  // FILMSTRIP FRAME EXTRACTOR (8 crisp thumbnails inside trimmer track)
-  function clearFilmstrip() {
-    const ctx = el.trimFilmstrip.getContext('2d');
-    if (ctx) {
-      ctx.fillStyle = '#1E2633';
-      ctx.fillRect(0, 0, el.trimFilmstrip.width, el.trimFilmstrip.height);
-    }
-  }
-
-  function extractFilmstripFrames(videoUrl, durationSec) {
-    const token = ++state.filmstripJobToken;
-    const canvas = el.trimFilmstrip;
-    const ctx = canvas.getContext('2d');
-    if (!ctx || !videoUrl || durationSec <= 0.1) return;
-
-    const frameCount = 8;
-    const cellW = canvas.width / frameCount;
-    const cellH = canvas.height;
-
-    const tempVideo = document.createElement('video');
-    tempVideo.muted = true;
-    tempVideo.playsInline = true;
-    tempVideo.crossOrigin = 'anonymous';
-    tempVideo.preload = 'auto';
-    tempVideo.src = videoUrl;
-
-    let idx = 0;
-    const captureNext = () => {
-      if (token !== state.filmstripJobToken) return;
-      if (idx >= frameCount) {
-        tempVideo.removeAttribute('src');
-        tempVideo.load();
-        return;
-      }
-      const targetTime = Math.min(durationSec - 0.05, ((idx + 0.5) / frameCount) * durationSec);
-      tempVideo.currentTime = Math.max(0, targetTime);
-    };
-
-    tempVideo.addEventListener('loadeddata', captureNext, { once: true });
-    tempVideo.addEventListener('seeked', () => {
-      if (token !== state.filmstripJobToken) return;
-      try {
-        const vw = tempVideo.videoWidth || 16;
-        const vh = tempVideo.videoHeight || 9;
-        const vAspect = vw / vh;
-        const cAspect = cellW / cellH;
-        let sx = 0, sy = 0, sw = vw, sh = vh;
-        if (vAspect > cAspect) {
-          sw = vh * cAspect;
-          sx = (vw - sw) / 2;
-        } else {
-          sh = vw / cAspect;
-          sy = (vh - sh) / 2;
-        }
-        ctx.drawImage(tempVideo, sx, sy, sw, sh, idx * cellW, 0, cellW, cellH);
-      } catch (_e) {
-        // Ignore CORS-tainted canvas on remote demo clips gracefully
-      }
-      idx++;
-      captureNext();
-    });
-  }
-
-  // STAGE TRANSFORM, SHAPE & PINCH-DRAG
   function updateStageTransform() {
     const isCover = state.fitMode === 'cover';
     el.stickerStage.classList.toggle('is-cover', isCover);
@@ -1085,12 +832,9 @@
     if (!activePointers.has(e.pointerId) || !gestureBase) return;
     activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
     const pts = Array.from(activePointers.values());
-
     if (pts.length === 1 && gestureBase.mode === 'pan') {
-      const dx = (pts[0].x - gestureBase.x) / (gestureBase.size * 0.44);
-      const dy = (pts[0].y - gestureBase.y) / (gestureBase.size * 0.44);
-      state.panX = clamp(gestureBase.panX - dx, -1, 1);
-      state.panY = clamp(gestureBase.panY - dy, -1, 1);
+      state.panX = clamp(gestureBase.panX - (pts[0].x - gestureBase.x) / (gestureBase.size * 0.44), -1, 1);
+      state.panY = clamp(gestureBase.panY - (pts[0].y - gestureBase.y) / (gestureBase.size * 0.44), -1, 1);
       updateStageTransform();
     } else if (pts.length >= 2 && gestureBase.mode === 'pinch') {
       const d = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
@@ -1107,36 +851,21 @@
   ['pointerup', 'pointercancel'].forEach((evt) => {
     el.stickerStage.addEventListener(evt, (e) => {
       activePointers.delete(e.pointerId);
-      if (activePointers.size === 0) {
-        el.stickerStage.classList.remove('is-dragging');
-      }
+      if (activePointers.size === 0) el.stickerStage.classList.remove('is-dragging');
       initGesture();
     });
   });
 
-  // Radios & Zoom Reset
   document.querySelectorAll('input[name="fitMode"]').forEach((r) => {
-    r.addEventListener('change', () => {
-      hapticTick();
-      state.fitMode = r.value;
-      updateStageTransform();
-    });
+    r.addEventListener('change', () => { hapticTick(); state.fitMode = r.value; updateStageTransform(); });
   });
-
-  el.rangeZoom.addEventListener('input', () => {
-    state.zoom = Number(el.rangeZoom.value) || 1;
-    updateStageTransform();
-  });
-
+  el.rangeZoom.addEventListener('input', () => { state.zoom = Number(el.rangeZoom.value) || 1; updateStageTransform(); });
   el.btnResetZoom.addEventListener('click', () => {
     hapticTick();
-    state.zoom = 1;
-    state.panX = 0;
-    state.panY = 0;
+    state.zoom = 1; state.panX = 0; state.panY = 0;
     el.rangeZoom.value = '1';
     updateStageTransform();
   });
-
   document.querySelectorAll('input[name="speed"]').forEach((r) => {
     r.addEventListener('change', () => {
       hapticTick();
@@ -1149,15 +878,9 @@
       renderTrimmerUI();
     });
   });
-
   document.querySelectorAll('input[name="shape"]').forEach((r) => {
-    r.addEventListener('change', () => {
-      hapticTick();
-      state.shape = r.value;
-      updateStageTransform();
-    });
+    r.addEventListener('change', () => { hapticTick(); state.shape = r.value; updateStageTransform(); });
   });
-
   document.querySelectorAll('input[name="textStyle"]').forEach((r) => {
     r.addEventListener('change', () => {
       hapticTick();
@@ -1166,16 +889,9 @@
       el.previewBottomText.className = `live-caption style-${state.textStyle}`;
     });
   });
+  el.inputTopText.addEventListener('input', () => { el.previewTopText.textContent = el.inputTopText.value.trim(); });
+  el.inputBottomText.addEventListener('input', () => { el.previewBottomText.textContent = el.inputBottomText.value.trim(); });
 
-  el.inputTopText.addEventListener('input', () => {
-    el.previewTopText.textContent = el.inputTopText.value.trim();
-  });
-
-  el.inputBottomText.addEventListener('input', () => {
-    el.previewBottomText.textContent = el.inputBottomText.value.trim();
-  });
-
-  // 3-chip customization drawers
   function closeAllToolDrawers() {
     state.activeTool = null;
     el.toolChips.forEach((c) => c.setAttribute('aria-selected', 'false'));
@@ -1188,10 +904,7 @@
     chip.addEventListener('click', () => {
       hapticTick();
       const tool = chip.dataset.tool;
-      if (state.activeTool === tool) {
-        closeAllToolDrawers();
-        return;
-      }
+      if (state.activeTool === tool) { closeAllToolDrawers(); return; }
       closeAllToolDrawers();
       state.activeTool = tool;
       chip.setAttribute('aria-selected', 'true');
@@ -1201,15 +914,14 @@
     });
   });
 
-  // TRIMMER LOGIC
+  // TRIMMER
   function getMaxSourceSlice() {
     return Math.min(state.duration, Number((MAX_CLIP_SEC * state.speed).toFixed(2)));
   }
 
   function formatClock(sec) {
     const s = Math.max(0, Math.round(sec));
-    const m = Math.floor(s / 60);
-    return `${m}:${String(s % 60).padStart(2, '0')}`;
+    return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
   }
 
   function renderTrimmerUI() {
@@ -1229,26 +941,17 @@
   }
 
   let trimDrag = null;
-
   function beginTrim(e, role) {
     e.stopPropagation();
     e.currentTarget.setPointerCapture(e.pointerId);
-    trimDrag = {
-      role,
-      startX: e.clientX,
-      trackW: el.timelineTrack.clientWidth || 300,
-      initStart: state.startTime,
-      initEnd: state.endTime
-    };
+    trimDrag = { role, startX: e.clientX, trackW: el.timelineTrack.clientWidth || 300, initStart: state.startTime, initEnd: state.endTime };
   }
-
   function moveTrim(e) {
     if (!trimDrag) return;
     const total = state.duration;
     const maxSpan = getMaxSourceSlice();
     const minSpan = Math.min(MIN_CLIP_SEC, total);
     const delta = ((e.clientX - trimDrag.startX) / trimDrag.trackW) * total;
-
     if (trimDrag.role === 'move') {
       const span = trimDrag.initEnd - trimDrag.initStart;
       const ns = clamp(trimDrag.initStart + delta, 0, Math.max(0, total - span));
@@ -1263,7 +966,6 @@
     }
     renderTrimmerUI();
   }
-
   function endTrim() {
     if (!trimDrag) return;
     trimDrag = null;
@@ -1279,80 +981,55 @@
     n.addEventListener('pointercancel', endTrim);
   });
 
-  // CUSTOM AUDIO & MIC DUBBING
-  el.inputCustomAudio.addEventListener('change', async (e) => {
-    const file = e.target.files && e.target.files[0];
-    e.target.value = '';
-    if (!file) return;
+  // NATIVE AUDIO PICKER & MIC RECORDING
+  el.btnPickAudio.addEventListener('click', () => {
+    hapticTick();
     clearError();
-    try {
-      const uploaded = await uploadMediaToApi(file, 'audio');
-      state.customAudio = uploaded;
-      el.customAudioLabel.textContent = `Áudio: ${uploaded.originalName}`;
-      el.customAudioRow.hidden = false;
-      hapticSuccess();
-    } catch (err) {
-      showError(err.message);
-    }
+    if (bridge) bridge.pickAudio();
   });
 
   el.btnClearAudio.addEventListener('click', () => {
     hapticTick();
-    state.customAudio = null;
+    state.hasCustomAudio = false;
     el.customAudioRow.hidden = true;
+    if (bridge) bridge.clearCustomAudio();
+    updateSoundUI();
   });
 
-  el.btnRecordMic.addEventListener('click', async () => {
-    clearError();
+  el.btnRecordMic.addEventListener('click', () => {
     hapticTick();
-    if (state.micRecorder && state.micRecorder.state === 'recording') {
-      state.micRecorder.stop();
-      return;
-    }
-    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-      showError('Microfone indisponível neste aparelho. Use "Trocar áudio".');
-      return;
-    }
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      state.micChunks = [];
-      const rec = new MediaRecorder(stream);
-      state.micRecorder = rec;
-      rec.addEventListener('dataavailable', (ev) => {
-        if (ev.data && ev.data.size > 0) state.micChunks.push(ev.data);
-      });
-      rec.addEventListener('stop', async () => {
-        stream.getTracks().forEach((t) => t.stop());
-        el.btnRecordMic.classList.remove('is-recording');
-        el.micBtnLabel.textContent = '🎙️ Gravar voz';
-        if (!state.micChunks.length) return;
-        const blob = new Blob(state.micChunks, { type: rec.mimeType || 'audio/webm' });
-        const ext = blob.type.includes('mp4') ? '.m4a' : blob.type.includes('ogg') ? '.ogg' : '.webm';
-        const file = new File([blob], `voz${ext}`, { type: blob.type });
-        try {
-          const uploaded = await uploadMediaToApi(file, 'audio');
-          state.customAudio = uploaded;
-          el.customAudioLabel.textContent = 'Voz gravada aplicada ✓';
-          el.customAudioRow.hidden = false;
-          hapticSuccess();
-        } catch (err) {
-          showError(err.message);
-        }
-      });
-      rec.start();
-      el.btnRecordMic.classList.add('is-recording');
-      el.micBtnLabel.textContent = '⏹ Parar';
-    } catch (_err) {
-      showError('Permita o acesso ao microfone para gravar sua voz.');
-    }
+    clearError();
+    if (!bridge) return;
+    if (state.micRecording) bridge.stopMicRecording();
+    else bridge.startMicRecording();
   });
 
-  // 4-STAGE PROCESSING JOB & RECOVERY
+  window.__onMicState = (info) => {
+    state.micRecording = Boolean(info && info.recording);
+    el.btnRecordMic.classList.toggle('is-recording', state.micRecording);
+    el.micBtnLabel.textContent = state.micRecording ? '⏹ Parar' : '🎙️ Gravar voz';
+    if (info && info.error) showError(info.error);
+  };
+
+  window.__onLocalAudioReady = (info) => {
+    if (!info || !info.ok) {
+      showError((info && info.error) || 'Falha ao carregar áudio.');
+      return;
+    }
+    state.hasCustomAudio = true;
+    state.audioEnabled = true;
+    el.customAudioLabel.textContent = info.name || 'Áudio aplicado ✓';
+    el.customAudioRow.hidden = false;
+    updateSoundUI();
+    hapticSuccess();
+  };
+
+  // 100% LOCAL STICKER PROCESSING
   function renderProgress({ percent = 0, stepIndex = 1, stepLabel = 'Processando...', elapsedSec = 0 }) {
     const pct = clamp(Math.round(percent), 0, 100);
     el.processCard.hidden = false;
     el.btnSubmitSticker.disabled = true;
-    el.btnSubmitSticker.textContent = `Criando (${pct}%)...`;
+    el.btnSubmitSticker.textContent = `Criando no celular (${pct}%)...`;
     el.processBar.value = pct;
     el.processPct.textContent = `${pct}%`;
     el.processStepLabel.textContent = stepLabel;
@@ -1364,139 +1041,57 @@
     });
   }
 
-  function resetProcessUi() {
+  window.__onLocalJobProgress = (p) => renderProgress(p);
+
+  window.__onLocalJobDone = (res) => {
+    state.processing = false;
     el.processCard.hidden = true;
     el.btnSubmitSticker.disabled = false;
     updateSubmitLabel();
-  }
+    hapticSuccess();
+    showResultScreen(res);
+    announce('Figurinha pronta!');
+  };
 
-  function stopPolling() {
-    if (state.pollTimer) {
-      clearTimeout(state.pollTimer);
-      state.pollTimer = null;
-    }
-  }
+  window.__onLocalJobError = (err) => {
+    state.processing = false;
+    el.processCard.hidden = true;
+    el.btnSubmitSticker.disabled = false;
+    updateSubmitLabel();
+    showError((err && err.error) || 'Erro ao criar figurinha no celular.');
+  };
 
-  async function pollJob(jobId) {
-    if (!jobId) return;
-    try {
-      const resp = await fetch(`${API_BASE}/api/jobs/${encodeURIComponent(jobId)}`, { cache: 'no-store' });
-      if (resp.status === 404) {
-        state.activeJobId = null;
-        saveJson(STORAGE_KEYS.activeJob, null);
-        resetProcessUi();
-        showError('O processamento anterior expirou. Toque em criar novamente.');
-        return;
-      }
-      const job = await resp.json();
-      if (!resp.ok) throw new Error(job.error || 'Erro ao consultar progresso.');
-
-      if (job.status === 'processing') {
-        renderProgress(job);
-        state.pollTimer = setTimeout(() => pollJob(jobId), 320);
-        return;
-      }
-
-      if (job.status === 'done' && job.result) {
-        renderProgress({ percent: 100, stepIndex: 4, stepLabel: 'Concluído!', elapsedSec: job.elapsedSec });
-        state.activeJobId = null;
-        saveJson(STORAGE_KEYS.activeJob, null);
-        saveJson(STORAGE_KEYS.lastResult, job.result);
-        resetProcessUi();
-        hapticSuccess();
-        showResultScreen(job.result);
-        announce('Figurinha pronta!');
-        return;
-      }
-
-      if (job.status === 'error') {
-        state.activeJobId = null;
-        saveJson(STORAGE_KEYS.activeJob, null);
-        resetProcessUi();
-        showError(job.error || 'Erro ao gerar figurinha.');
-      }
-    } catch (_e) {
-      if (state.activeJobId === jobId) {
-        state.pollTimer = setTimeout(() => pollJob(jobId), 900);
-      }
-    }
-  }
-
-  function startJobTracking(jobId, meta = {}) {
-    stopPolling();
-    state.activeJobId = jobId;
-    saveJson(STORAGE_KEYS.activeJob, { jobId });
-    renderProgress({
-      percent: meta.percent || 2,
-      stepIndex: meta.stepIndex || 1,
-      stepLabel: meta.stepLabel || 'Etapa 1/4 · Preparando recorte...',
-      elapsedSec: 0
-    });
-    pollJob(jobId);
-  }
-
-  document.addEventListener('visibilitychange', () => {
-    if (!document.hidden && state.activeJobId) {
-      stopPolling();
-      pollJob(state.activeJobId);
-    }
-  });
-
-  el.editorForm.addEventListener('submit', async (e) => {
+  el.editorForm.addEventListener('submit', (e) => {
     e.preventDefault();
-    if (state.activeJobId) return;
+    if (state.processing) return;
+    if (!bridge) {
+      showError('Abra este app no celular Android para processar offline.');
+      return;
+    }
     clearError();
     hapticTick();
     el.editorVideo.pause();
+    state.processing = true;
 
-    renderProgress({
-      percent: 2,
-      stepIndex: 1,
-      stepLabel: state.uploadDone ? 'Etapa 1/4 · Iniciando recorte...' : 'Enviando vídeo para criar figurinha...',
-      elapsedSec: 0
-    });
-
-    try {
-      let info = state.videoInfo;
-      if (!info && state.uploadPromise) {
-        info = await state.uploadPromise;
-      }
-      if (!info || !info.mediaId) {
-        throw new Error('Escolha um vídeo antes de continuar.');
-      }
-
-      const voiceEffect = (document.querySelector('input[name="voiceEffect"]:checked') || {}).value || 'normal';
-      const payload = {
-        videoId: info.mediaId,
-        customAudioId: state.customAudio ? state.customAudio.mediaId : null,
-        startTime: state.startTime,
-        duration: Math.max(0.5, Number((state.endTime - state.startTime).toFixed(2))),
-        fitMode: state.fitMode,
-        zoom: state.zoom,
-        panX: state.panX,
-        panY: state.panY,
-        shape: state.shape,
-        topText: el.inputTopText.value.trim(),
-        bottomText: el.inputBottomText.value.trim(),
-        textStyle: state.textStyle,
-        speed: state.speed,
-        audioEnabled: state.audioEnabled,
-        voiceEffect,
-        stickerTitle: state.originalName || 'Figurinha'
-      };
-
-      const resp = await fetch(`${API_BASE}/api/jobs`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload)
-      });
-      const data = await resp.json();
-      if (!resp.ok) throw new Error(data.error || 'Falha ao iniciar criação.');
-      startJobTracking(data.jobId, data);
-    } catch (err) {
-      resetProcessUi();
-      showError(err.message);
-    }
+    renderProgress({ percent: 2, stepIndex: 1, stepLabel: 'Etapa 1/4 · Iniciando no celular...', elapsedSec: 0 });
+    const voiceEffect = (document.querySelector('input[name="voiceEffect"]:checked') || {}).value || 'normal';
+    const payload = {
+      startTime: state.startTime,
+      duration: Math.max(0.5, Number((state.endTime - state.startTime).toFixed(2))),
+      fitMode: state.fitMode,
+      zoom: state.zoom,
+      panX: state.panX,
+      panY: state.panY,
+      shape: state.shape,
+      topText: el.inputTopText.value.trim(),
+      bottomText: el.inputBottomText.value.trim(),
+      textStyle: state.textStyle,
+      speed: state.speed,
+      audioEnabled: state.audioEnabled,
+      voiceEffect,
+      stickerTitle: state.originalName || 'Figurinha'
+    };
+    bridge.startLocalStickerJob(JSON.stringify(payload));
   });
 
   // RESULT SCREEN
@@ -1506,10 +1101,10 @@
       el.destPackCount.textContent = 'Novo pack · 0/30';
       return;
     }
-    const found = state.packs.find((p) => p.identifier === state.targetPackId);
+    const found = state.packs.find((p) => p.identifier === state.targetPackId || p.dirName === state.targetPackId);
     if (found) {
       el.destPackName.textContent = found.name;
-      el.destPackCount.textContent = `${found.userCount}/${found.maxCount} figurinhas${found.whitelisted ? ' · No WhatsApp' : ''}`;
+      el.destPackCount.textContent = `${found.userCount}/${found.maxCount} figurinhas${found.whitelisted ? ' · Atualiza no WhatsApp' : ''}`;
     } else {
       el.destPackName.textContent = state.targetPackName || 'ZapSticker Som';
       el.destPackCount.textContent = 'Primeiro pack · 0/30';
@@ -1526,19 +1121,20 @@
     el.waFeedbackBox.classList.remove('is-error');
     el.btnOpenWaApp.hidden = true;
     el.btnAddWhatsapp.disabled = false;
-    el.btnAddWhatsapp.textContent = 'Adicionar ao WhatsApp';
+    const found = state.packs.find((p) => p.identifier === state.targetPackId || p.dirName === state.targetPackId);
+    el.btnAddWhatsapp.textContent = (!state.createNewPackFlag && found && found.whitelisted)
+      ? 'Atualizar pack no WhatsApp'
+      : 'Adicionar ao WhatsApp';
 
-    const webpAbs = absApiUrl(res.webpUrl);
-    el.resultWebpImg.src = `${webpAbs}?t=${Date.now()}`;
-
+    el.resultWebpImg.src = res.webpUrl;
     const s = res.specs || {};
     const durStr = `${Number(s.durationSec || 0).toFixed(1).replace('.', ',')} s`;
-    if (s.hasAudio && res.mp3Url) {
-      el.resultAudioEl.src = absApiUrl(res.mp3Url);
+    if (s.hasAudio && res.soundUrl) {
+      el.resultAudioEl.src = res.soundUrl;
       el.resultSoundBadge.hidden = false;
       el.resultSoundBadge.classList.remove('is-playing');
       el.resultSoundLabel.textContent = 'Toque p/ ouvir';
-      el.resultSpecsLine.textContent = `512×512 · ${durStr} · ${s.webpKb} KB · Áudio Opus ✓`;
+      el.resultSpecsLine.textContent = `512×512 · ${durStr} · ${s.webpKb} KB · M4A ✓`;
     } else {
       el.resultAudioEl.removeAttribute('src');
       el.resultSoundBadge.hidden = true;
@@ -1551,7 +1147,8 @@
     if (!res || !res.specs || !res.specs.hasAudio) return;
     hapticTick();
     if (el.resultAudioEl.paused) {
-      el.resultWebpImg.src = `${absApiUrl(res.webpUrl)}?play=${Date.now()}`;
+      const base = res.webpUrl.split('?')[0];
+      el.resultWebpImg.src = `${base}?play=${Date.now()}`;
       el.resultAudioEl.currentTime = 0;
       el.resultAudioEl.play().catch(() => {});
     } else {
@@ -1572,29 +1169,21 @@
 
   el.btnAddWhatsapp.addEventListener('click', () => {
     const res = state.currentResult;
-    if (!res) return;
+    if (!res || !bridge) return;
     hapticTick();
-    if (!bridge) {
-      el.waFeedbackBox.textContent = 'Disponível no app Android instalado no celular.';
-      el.waFeedbackBox.classList.remove('is-error');
-      el.waFeedbackBox.hidden = false;
-      return;
-    }
 
     el.btnAddWhatsapp.disabled = true;
-    el.btnAddWhatsapp.textContent = 'Salvando e abrindo WhatsApp...';
+    el.btnAddWhatsapp.textContent = 'Abrindo WhatsApp...';
     el.waFeedbackBox.hidden = true;
 
     const payload = {
-      webpUrl: absApiUrl(res.webpUrl),
-      opusUrl: res.specs && res.specs.hasAudio ? absApiUrl(res.opusUrl) : null,
-      trayUrl: absApiUrl(res.trayUrl),
       title: res.title || 'Figurinha animada',
       targetPackId: state.createNewPackFlag ? null : state.targetPackId,
       packName: state.targetPackName || 'ZapSticker Som',
-      createNewPack: Boolean(state.createNewPackFlag)
+      createNewPack: Boolean(state.createNewPackFlag),
+      hasAudio: Boolean(res.specs && res.specs.hasAudio)
     };
-    bridge.addStickerToWhatsApp(JSON.stringify(payload));
+    bridge.addDraftStickerToWhatsApp(JSON.stringify(payload));
   });
 
   el.btnOpenWaApp.addEventListener('click', () => {
@@ -1604,7 +1193,7 @@
 
   window.__onAndroidStickerResult = (payload) => {
     el.btnAddWhatsapp.disabled = false;
-    el.btnAddWhatsapp.textContent = 'Adicionar ao WhatsApp';
+    el.btnAddWhatsapp.textContent = 'Atualizar pack no WhatsApp';
     if (!payload) return;
 
     if (payload.ok) {
@@ -1614,7 +1203,7 @@
         state.targetPackName = payload.packName || state.targetPackName;
       }
       hapticSuccess();
-      el.waFeedbackBox.textContent = payload.message || 'Figurinha adicionada ao WhatsApp!';
+      el.waFeedbackBox.textContent = payload.message || 'Pack adicionado ao WhatsApp!';
       el.waFeedbackBox.classList.remove('is-error');
       el.waFeedbackBox.hidden = false;
       el.btnOpenWaApp.hidden = false;
@@ -1627,7 +1216,7 @@
     }
   };
 
-  // DIALOGS: PACK PICKER, RENAME, CONFIRM DELETE
+  // DIALOGS
   el.btnOpenPackPicker.addEventListener('click', () => {
     hapticTick();
     el.pickerExistingList.innerHTML = '';
@@ -1665,6 +1254,7 @@
     state.targetPackName = name;
     state.createNewPackFlag = true;
     updateDestinationLabel();
+    el.btnAddWhatsapp.textContent = 'Adicionar ao WhatsApp';
     el.dialogPackPicker.close();
   });
 
@@ -1674,9 +1264,7 @@
     el.dialogRenamePack.showModal();
     updateBackFlag();
   }
-
   el.btnCancelRename.addEventListener('click', () => el.dialogRenamePack.close());
-
   el.formRenamePack.addEventListener('submit', (e) => {
     e.preventDefault();
     const newName = el.inputRenamePack.value.trim();
@@ -1693,7 +1281,6 @@
     el.dialogConfirmDelete.showModal();
     updateBackFlag();
   }
-
   el.btnConfirmDeleteYes.addEventListener('click', () => {
     const fn = state.pendingDeleteAction;
     state.pendingDeleteAction = null;
@@ -1704,9 +1291,4 @@
   // BOOT
   refreshAppStatus();
   refreshPacksFromNative();
-  const savedJob = loadJson(STORAGE_KEYS.activeJob);
-  if (savedJob && savedJob.jobId) {
-    switchView('editor');
-    startJobTracking(savedJob.jobId, { percent: 15, stepLabel: 'Retomando criação...' });
-  }
 })();

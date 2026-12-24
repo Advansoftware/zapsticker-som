@@ -1,28 +1,24 @@
-# ZapSticker Som v2.0.0 — App Android (Figurinhas Animadas com Áudio para WhatsApp)
+# ZapSticker Som v3.0.0 — App Android 100% Offline
 
-Aplicativo **100% focado no Android** para transformar vídeos da galeria (ou gravados na hora) em **figurinhas animadas oficiais com áudio embutido (`.webp` + `.opus`)** e adicioná-las em **1 toque direto na aba de figurinhas do WhatsApp**.
-
-> A versão web foi encerrada: o WhatsApp só permite adicionar pacotes reais com som por meio de um app Android nativo usando o `StickerContentProvider` oficial (`com.whatsapp.intent.action.ENABLE_STICKER_PACK`). O backend Node.js/FFmpeg atua exclusivamente como API *headless* de processamento de mídia para o app.
+Aplicativo **Android 100% local e offline** (sem servidor externo, sem cloud e **sem permissão de internet**) para transformar vídeos da galeria (ou gravados na hora) em **figurinhas animadas oficiais com áudio embutido (`.webp` + `.m4a`)** e enviá-las/atualizá-las direto na aba de figurinhas do WhatsApp!
 
 ## Baixar o APK (GitHub Releases)
 
-Baixe a versão mais recente diretamente pelo celular na página de Releases:
+- **[Baixar ZapSticker Som v3.0.0 (GitHub Releases)](https://github.com/Advansoftware/zapsticker-som/releases/latest)**
+- **Download direto:** [`releases/ZapStickerSom-v3.0.0.apk`](https://github.com/Advansoftware/zapsticker-som/raw/v3.0.0/releases/ZapStickerSom-v3.0.0.apk) (**378 KB**, assinado v2+v3)
 
-- **[Baixar ZapSticker Som (GitHub Releases)](https://github.com/Advansoftware/zapsticker-som/releases/latest)**
+## Novidades da v3.0.0
 
-## Principais recursos (v2.0.0)
-
-- **Interface Android nativa renovada**: visual limpo e leve (alabastro + verde-esmeralda), ícone adaptativo, barra de navegação inferior (**Criar** e **Meus Packs**), suporte ao botão voltar do sistema e feedback tátil (*haptics*).
-- **Prévia instantânea sem espera**: ao escolher o vídeo, o editor abre na hora com *filmstrip* real de 8 quadros na barra de corte enquanto o envio ocorre em segundo plano.
-- **Editor completo por gestos**: enquadramento 1:1 com arraste + pinça com dois dedos, guia 3×3 durante o ajuste, modos *Cortar no quadrado* e *Mostrar inteira*, *Zoom* (`1x–3x`), *Velocidade* (`1x–1,3x`), corte preciso até **9,5 s**.
-- **Personalização rápida**: legendas (*Meme* ou *Tarja amarela*), efeitos de voz (*Original*, *Esquilo*, *Grave*, *Estourado*), gravação de voz/áudio customizado e formatos de borda (*Suave*, *Quadrada*, *Moldura*, *Redonda*).
-- **Processamento rápido em 4 etapas (0%–100%)**: sem codificação MP4 desnecessária, com validação automática de `.webp` animado (`512×512`, `<= 500 KB`, múltiplos quadros `ANMF`) e `.opus` *gapless* (`<= 256 KB`, `<= 10.000 ms`, `OggS`/`OpusHead`).
-- **Meus Packs offline**: ouça figurinhas salvas mesmo sem internet, crie múltiplos packs, renomeie, remova figurinhas e reenvie packs ao WhatsApp quando quiser.
-
-## Estrutura do projeto
-
-- `android/` — Código-fonte Android em Java (`MainActivity`, `StickerContentProvider`, `StickerStore`, `WhitelistCheck`), recursos/ícones adaptativos e interface embutida em `android/app/assets/www/`.
-- `server.js` — API *headless* Express + FFmpeg (`POST /api/upload`, `POST /api/jobs`, `GET /api/jobs/:jobId`, `GET /api/media/...`).
+- **100% processado no celular (zero cloud):**
+  - Permissão `android.permission.INTERNET` removida do `AndroidManifest.xml` — funciona até em Modo Avião!
+  - [`AnimatedWebpMuxer.java`](android/app/src/com/advansoftware/zapstickersom/AnimatedWebpMuxer.java): muxer RFC 9649 puro em Java (`VP8X` + `ANIM` + `ANMF`), gerando figurinhas animadas `512×512` `<= 500 KB` com transparência real.
+  - [`M4aMuxer.java`](android/app/src/com/advansoftware/zapstickersom/M4aMuxer.java) + [`LocalAudioProcessor.java`](android/app/src/com/advansoftware/zapstickersom/LocalAudioProcessor.java): decodificação/codificação AAC-LC via `MediaExtractor`/`MediaCodec` com DSP em Java (velocidade, *Esquilo*, *Grave*, *Estourado*, normalização e fade) gerando `.m4a` **sem *edit list* (`edts`)**, aprovado pelo validador oficial do WhatsApp.
+  - [`LocalStickerEngine.java`](android/app/src/com/advansoftware/zapstickersom/LocalStickerEngine.java): extração de quadros, recorte/zoom/pinça/formas/legendas via `Canvas`, *filmstrip* JPEG de 8 quadros e loop adaptativo para caber sempre em `< 500 KB`.
+  - Vídeo de exemplo embutido (`demo_sample.mp4`) para testar mesmo sem internet.
+- **Atualização imediata de packs no WhatsApp:**
+  - Desde o WhatsApp `2.25.9.78+`, packs já importados ficam em cache permanente no WhatsApp (`avoid_cache` foi descontinuado).
+  - Agora o `StickerStore` rotaciona automaticamente o identificador interno do pack (`<dirName>_r<revision>`) sem copiar arquivos nem perder suas figurinhas salvas — assim cada nova figurinha abre imediatamente o diálogo de atualização do WhatsApp!
+  - Em **Meus Packs**, cada pack adicionado exibe o botão **Atualizar no WhatsApp** (além de **Abrir**).
 
 ## Como compilar o APK
 
@@ -32,11 +28,4 @@ Requer JDK 21 e Android SDK (`build-tools/35.0.0` + `platforms/android-35`):
 bash android/build-apk.sh
 ```
 
-O APK assinado é gerado em `dist/ZapStickerSom-v2.0.0.apk`.
-
-## Como rodar a API localmente
-
-```bash
-npm install
-npm start
-```
+O APK assinado é gerado em `dist/ZapStickerSom-v3.0.0.apk`.

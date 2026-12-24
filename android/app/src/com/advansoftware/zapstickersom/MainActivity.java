@@ -4,23 +4,23 @@ import android.Manifest;
 import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.content.ActivityNotFoundException;
-import android.content.ClipData;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.database.Cursor;
 import android.graphics.Color;
+import android.media.MediaRecorder;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.provider.MediaStore;
+import android.provider.OpenableColumns;
 import android.view.HapticFeedbackConstants;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
 import android.webkit.JavascriptInterface;
-import android.webkit.PermissionRequest;
-import android.webkit.ValueCallback;
-import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
@@ -33,6 +33,7 @@ import org.json.JSONObject;
 import java.io.ByteArrayInputStream;
 import java.io.File;
 import java.io.FileInputStream;
+import java.io.FileOutputStream;
 import java.io.FilterInputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -44,32 +45,36 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 /**
- * Native Android shell for ZapSticker Som v2.0.0:
- * - Serves the bundled premium UI from assets/www/ over virtual HTTPS origin
- * - Serves local saved sticker packs offline with full HTTP Range support
- * - Exposes official StickerContentProvider + ENABLE_STICKER_PACK WhatsApp bridge
+ * 100% offline Android host for ZapSticker Som v3.0.0:
+ * - Zero internet / zero cloud backend required
+ * - Native video/audio pickers, camera capture & MediaRecorder AAC mic dubbing
+ * - Serves bundled UI, local working video/filmstrip, draft outputs & saved packs over virtual HTTPS origin
+ * - Automatic pack ID rotation bypasses WhatsApp 2.25.9.78+'s permanent cache so new stickers appear immediately
  */
 public class MainActivity extends Activity {
     private static final String APP_HOST = "app.zapstickersom.local";
     private static final String APP_ORIGIN = "https://" + APP_HOST;
     private static final String APP_URL = APP_ORIGIN + "/index.html";
 
-    private static final int REQ_FILE_CHOOSER = 101;
+    private static final int REQ_PICK_VIDEO = 101;
+    private static final int REQ_RECORD_VIDEO = 102;
+    private static final int REQ_PICK_AUDIO = 103;
     private static final int REQ_ADD_PACK = 200;
-    private static final int REQ_AUDIO_PERMISSION = 301;
+    private static final int REQ_MIC_PERMISSION = 301;
 
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
 
     private WebView webView;
     private FrameLayout rootLayout;
-    private ValueCallback<Uri[]> filePathCallback;
-    private PermissionRequest pendingMicRequest;
+    private MediaRecorder micRecorder;
+    private boolean isRecordingMic = false;
 
     private volatile boolean canJsHandleBack = false;
     private String lastPackId = "";
     private String lastPackName = "";
     private int lastUserCount = 0;
+    private boolean lastWasUpdate = false;
 
     @SuppressLint("SetJavaScriptEnabled")
     @Override
@@ -112,9 +117,9 @@ public class MainActivity extends Activity {
         settings.setMediaPlaybackRequiresUserGesture(false);
         settings.setAllowFileAccess(true);
         settings.setAllowContentAccess(true);
-        settings.setCacheMode(WebSettings.LOAD_DEFAULT);
+        settings.setCacheMode(WebSettings.LOAD_NO_CACHE);
         settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
-        settings.setUserAgentString(settings.getUserAgentString() + " ZapStickerSomApp/2.0");
+        settings.setUserAgentString(settings.getUserAgentString() + " ZapStickerSomApp/3.0");
 
         webView.addJavascriptInterface(new AndroidStickerBridge(), "AndroidStickerBridge");
 
@@ -133,11 +138,10 @@ public class MainActivity extends Activity {
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                 Uri uri = request != null ? request.getUrl() : null;
                 if (uri == null) return false;
-                String scheme = uri.getScheme();
-                String host = uri.getHost();
-                if (APP_HOST.equalsIgnoreCase(host)) {
+                if (APP_HOST.equalsIgnoreCase(uri.getHost())) {
                     return false;
                 }
+                String scheme = uri.getScheme();
                 if ("http".equalsIgnoreCase(scheme) || "https".equalsIgnoreCase(scheme)) {
                     try {
                         startActivity(new Intent(Intent.ACTION_VIEW, uri));
@@ -148,71 +152,25 @@ public class MainActivity extends Activity {
             }
         });
 
-        webView.setWebChromeClient(new WebChromeClient() {
-            @Override
-            public boolean onShowFileChooser(WebView wv, ValueCallback<Uri[]> callback, FileChooserParams params) {
-                if (filePathCallback != null) {
-                    filePathCallback.onReceiveValue(null);
-                    filePathCallback = null;
-                }
-                filePathCallback = callback;
-
-                String[] accepts = params != null ? params.getAcceptTypes() : null;
-                boolean wantsAudio = false;
-                if (accepts != null) {
-                    for (String a : accepts) {
-                        if (a != null && a.toLowerCase().contains("audio")) {
-                            wantsAudio = true;
-                            break;
-                        }
-                    }
-                }
-
-                if (params != null && params.isCaptureEnabled() && !wantsAudio) {
-                    Intent captureIntent = new Intent("android.media.action.VIDEO_CAPTURE");
-                    try {
-                        startActivityForResult(captureIntent, REQ_FILE_CHOOSER);
-                        return true;
-                    } catch (ActivityNotFoundException ignored) {}
-                }
-
-                Intent pickIntent = new Intent(Intent.ACTION_GET_CONTENT);
-                pickIntent.addCategory(Intent.CATEGORY_OPENABLE);
-                pickIntent.setType(wantsAudio ? "audio/*" : "video/*");
-
-                try {
-                    startActivityForResult(Intent.createChooser(pickIntent, wantsAudio ? "Escolher audio" : "Escolher video"), REQ_FILE_CHOOSER);
-                    return true;
-                } catch (ActivityNotFoundException e) {
-                    filePathCallback.onReceiveValue(null);
-                    filePathCallback = null;
-                    return false;
-                }
-            }
-
-            @Override
-            public void onPermissionRequest(PermissionRequest request) {
-                boolean wantsAudio = false;
-                for (String res : request.getResources()) {
-                    if (PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(res)) {
-                        wantsAudio = true;
-                        break;
-                    }
-                }
-                if (!wantsAudio) {
-                    request.deny();
-                    return;
-                }
-                if (Build.VERSION.SDK_INT >= 23 && checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-                    pendingMicRequest = request;
-                    requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, REQ_AUDIO_PERMISSION);
-                } else {
-                    request.grant(new String[]{PermissionRequest.RESOURCE_AUDIO_CAPTURE});
-                }
-            }
-        });
-
         webView.loadUrl(APP_URL);
+    }
+
+    private File getWorkDir() {
+        File dir = new File(getCacheDir(), "work");
+        if (!dir.exists()) {
+            //noinspection ResultOfMethodCallIgnored
+            dir.mkdirs();
+        }
+        return dir;
+    }
+
+    private File getDraftDir() {
+        File dir = new File(getCacheDir(), "draft");
+        if (!dir.exists()) {
+            //noinspection ResultOfMethodCallIgnored
+            dir.mkdirs();
+        }
+        return dir;
     }
 
     private WebResourceResponse handleLocalOriginRequest(Uri uri, Map<String, String> headers) {
@@ -221,7 +179,6 @@ public class MainActivity extends Activity {
             path = "/index.html";
         }
 
-        // Serve locally persisted sticker packs & audio tracks offline with full HTTP Range support
         if (path.startsWith("/local-packs/")) {
             List<String> segs = uri.getPathSegments();
             if (segs != null && segs.size() == 3) {
@@ -233,7 +190,28 @@ public class MainActivity extends Activity {
             return notFoundResponse();
         }
 
-        // Serve bundled UI assets from android/app/assets/www/
+        if (path.startsWith("/local-work/")) {
+            String name = uri.getLastPathSegment();
+            if (name != null && name.matches("[a-zA-Z0-9._-]+")) {
+                File f = new File(getWorkDir(), name);
+                if (f.exists() && f.isFile()) {
+                    return serveFileWithRange(f, mimeForPath(name), headers);
+                }
+            }
+            return notFoundResponse();
+        }
+
+        if (path.startsWith("/local-draft/")) {
+            String name = uri.getLastPathSegment();
+            if (name != null && name.matches("[a-zA-Z0-9._-]+")) {
+                File f = new File(getDraftDir(), name);
+                if (f.exists() && f.isFile()) {
+                    return serveFileWithRange(f, mimeForPath(name), headers);
+                }
+            }
+            return notFoundResponse();
+        }
+
         String cleanRel = path.startsWith("/") ? path.substring(1) : path;
         if (cleanRel.contains("..") || cleanRel.contains("\\")) {
             return notFoundResponse();
@@ -346,24 +324,80 @@ public class MainActivity extends Activity {
         if (lower.endsWith(".json")) return "application/json";
         if (lower.endsWith(".svg")) return "image/svg+xml";
         if (lower.endsWith(".png")) return "image/png";
+        if (lower.endsWith(".jpg") || lower.endsWith(".jpeg")) return "image/jpeg";
         if (lower.endsWith(".webp")) return "image/webp";
+        if (lower.endsWith(".mp4")) return "video/mp4";
         if (lower.endsWith(".opus") || lower.endsWith(".ogg")) return "audio/ogg";
         if (lower.endsWith(".m4a")) return "audio/mp4";
         if (lower.endsWith(".mp3")) return "audio/mpeg";
         return "application/octet-stream";
     }
 
-    @Override
-    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
-        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
-        if (requestCode == REQ_AUDIO_PERMISSION && pendingMicRequest != null) {
-            boolean granted = grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED;
-            if (granted) {
-                pendingMicRequest.grant(new String[]{PermissionRequest.RESOURCE_AUDIO_CAPTURE});
-            } else {
-                pendingMicRequest.deny();
+    private void copyUriToFile(Uri uri, File dest) throws IOException {
+        File tmp = new File(dest.getParentFile(), dest.getName() + ".tmp");
+        try (InputStream in = getContentResolver().openInputStream(uri);
+             FileOutputStream out = new FileOutputStream(tmp)) {
+            if (in == null) throw new IOException("Não foi possível abrir o arquivo escolhido.");
+            byte[] buf = new byte[16384];
+            int n;
+            while ((n = in.read(buf)) != -1) {
+                out.write(buf, 0, n);
             }
-            pendingMicRequest = null;
+            out.getFD().sync();
+        }
+        if (!tmp.renameTo(dest)) {
+            try (FileInputStream fis = new FileInputStream(tmp);
+                 FileOutputStream fos = new FileOutputStream(dest)) {
+                byte[] buf = new byte[16384];
+                int n;
+                while ((n = fis.read(buf)) != -1) fos.write(buf, 0, n);
+            }
+            //noinspection ResultOfMethodCallIgnored
+            tmp.delete();
+        }
+    }
+
+    private String queryDisplayName(Uri uri, String fallback) {
+        Cursor c = null;
+        try {
+            c = getContentResolver().query(uri, new String[]{OpenableColumns.DISPLAY_NAME}, null, null, null);
+            if (c != null && c.moveToFirst()) {
+                String n = c.getString(0);
+                if (n != null && !n.trim().isEmpty()) {
+                    return n.replaceAll("\\.[a-zA-Z0-9]+$", "");
+                }
+            }
+        } catch (Exception ignored) {
+        } finally {
+            if (c != null) try { c.close(); } catch (Exception ignored) {}
+        }
+        return fallback;
+    }
+
+    private void prepareVideoAndEmit(File videoFile, String title) {
+        try {
+            LocalStickerEngine.VideoMeta meta = LocalStickerEngine.probeVideo(videoFile);
+            File filmstrip = new File(getWorkDir(), "filmstrip.jpg");
+            boolean hasStrip = LocalStickerEngine.generateFilmstripJpeg(videoFile, filmstrip, meta.durationSec);
+            long stamp = System.currentTimeMillis();
+
+            JSONObject o = new JSONObject();
+            o.put("ok", true);
+            o.put("videoUrl", APP_ORIGIN + "/local-work/" + videoFile.getName() + "?t=" + stamp);
+            o.put("filmstripUrl", hasStrip ? APP_ORIGIN + "/local-work/filmstrip.jpg?t=" + stamp : JSONObject.NULL);
+            o.put("duration", Math.round(meta.durationSec * 100.0) / 100.0);
+            o.put("width", meta.width);
+            o.put("height", meta.height);
+            o.put("hasAudio", meta.hasAudio);
+            o.put("title", title);
+            emitJs("window.__onLocalVideoReady && window.__onLocalVideoReady(" + o.toString() + ");");
+        } catch (Exception e) {
+            try {
+                JSONObject err = new JSONObject();
+                err.put("ok", false);
+                err.put("error", e.getMessage() != null ? e.getMessage() : "Erro ao ler o vídeo selecionado.");
+                emitJs("window.__onLocalVideoReady && window.__onLocalVideoReady(" + err.toString() + ");");
+            } catch (Exception ignored) {}
         }
     }
 
@@ -371,25 +405,53 @@ public class MainActivity extends Activity {
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
 
-        if (requestCode == REQ_FILE_CHOOSER) {
-            if (filePathCallback == null) return;
-            Uri[] results = null;
-            if (resultCode == Activity.RESULT_OK && data != null) {
-                Uri single = data.getData();
-                if (single != null) {
-                    results = new Uri[]{single};
-                } else {
-                    ClipData clip = data.getClipData();
-                    if (clip != null && clip.getItemCount() > 0) {
-                        results = new Uri[clip.getItemCount()];
-                        for (int i = 0; i < clip.getItemCount(); i++) {
-                            results[i] = clip.getItemAt(i).getUri();
-                        }
+        if ((requestCode == REQ_PICK_VIDEO || requestCode == REQ_RECORD_VIDEO)) {
+            if (resultCode == Activity.RESULT_OK && data != null && data.getData() != null) {
+                final Uri uri = data.getData();
+                executor.execute(() -> {
+                    try {
+                        String title = queryDisplayName(uri, "Figurinha");
+                        File outVideo = new File(getWorkDir(), "input_video.mp4");
+                        copyUriToFile(uri, outVideo);
+                        // Clear previous custom audio when choosing a new video
+                        //noinspection ResultOfMethodCallIgnored
+                        new File(getWorkDir(), "custom_audio.m4a").delete();
+                        prepareVideoAndEmit(outVideo, title);
+                    } catch (Exception e) {
+                        try {
+                            JSONObject err = new JSONObject();
+                            err.put("ok", false);
+                            err.put("error", e.getMessage() != null ? e.getMessage() : "Falha ao abrir vídeo.");
+                            emitJs("window.__onLocalVideoReady && window.__onLocalVideoReady(" + err.toString() + ");");
+                        } catch (Exception ignored) {}
                     }
-                }
+                });
             }
-            filePathCallback.onReceiveValue(results);
-            filePathCallback = null;
+            return;
+        }
+
+        if (requestCode == REQ_PICK_AUDIO) {
+            if (resultCode == Activity.RESULT_OK && data != null && data.getData() != null) {
+                final Uri uri = data.getData();
+                executor.execute(() -> {
+                    try {
+                        String name = queryDisplayName(uri, "Áudio personalizado");
+                        File outAudio = new File(getWorkDir(), "custom_audio.m4a");
+                        copyUriToFile(uri, outAudio);
+                        JSONObject o = new JSONObject();
+                        o.put("ok", true);
+                        o.put("name", name);
+                        emitJs("window.__onLocalAudioReady && window.__onLocalAudioReady(" + o.toString() + ");");
+                    } catch (Exception e) {
+                        try {
+                            JSONObject err = new JSONObject();
+                            err.put("ok", false);
+                            err.put("error", e.getMessage() != null ? e.getMessage() : "Falha ao carregar áudio.");
+                            emitJs("window.__onLocalAudioReady && window.__onLocalAudioReady(" + err.toString() + ");");
+                        } catch (Exception ignored) {}
+                    }
+                });
+            }
             return;
         }
 
@@ -399,11 +461,16 @@ public class MainActivity extends Activity {
                 res.put("packId", lastPackId);
                 res.put("packName", lastPackName);
                 res.put("userCount", lastUserCount);
+                res.put("updated", lastWasUpdate);
 
                 if (resultCode == Activity.RESULT_OK) {
                     res.put("ok", true);
                     res.put("added", true);
-                    res.put("message", "Pack adicionado ao WhatsApp! Abra a aba de figurinhas e procure pelo ZapSticker Som.");
+                    if (lastWasUpdate) {
+                        res.put("message", "Pack \"" + lastPackName + "\" atualizado no WhatsApp com suas " + lastUserCount + " figurinhas! (Se o pack antigo ainda aparecer na barra do WhatsApp, toque nos 3 pontinhos dele para remover.)");
+                    } else {
+                        res.put("message", "Pack adicionado ao WhatsApp! Abra a aba de figurinhas e toque no ícone do ZapSticker Som.");
+                    }
                 } else {
                     String validationError = data != null ? data.getStringExtra("validation_error") : null;
                     if (validationError != null && !validationError.isEmpty()) {
@@ -412,13 +479,81 @@ public class MainActivity extends Activity {
                     } else {
                         res.put("ok", false);
                         res.put("cancelled", true);
-                        res.put("error", "Adicao cancelada ou WhatsApp desatualizado. Atualize na Play Store e tente de novo.");
+                        res.put("error", "Adição cancelada ou WhatsApp desatualizado. Atualize na Play Store e tente novamente.");
                     }
                 }
                 emitResultToJs(res);
                 emitPacksUpdatedToJs();
             } catch (Exception ignored) {}
         }
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == REQ_MIC_PERMISSION) {
+            boolean granted = grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED;
+            if (granted) {
+                beginMicRecordingInternal();
+            } else {
+                emitMicState(false, "Permita o microfone nas configurações do celular para gravar sua voz.");
+            }
+        }
+    }
+
+    @SuppressWarnings("deprecation")
+    private void beginMicRecordingInternal() {
+        try {
+            stopMicRecordingInternal(false);
+            File out = new File(getWorkDir(), "custom_audio.m4a");
+            micRecorder = new MediaRecorder();
+            micRecorder.setAudioSource(MediaRecorder.AudioSource.MIC);
+            micRecorder.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4);
+            micRecorder.setAudioEncoder(MediaRecorder.AudioEncoder.AAC);
+            micRecorder.setAudioEncodingBitRate(64000);
+            micRecorder.setAudioSamplingRate(44100);
+            micRecorder.setMaxDuration(10000);
+            micRecorder.setOutputFile(out.getAbsolutePath());
+            micRecorder.prepare();
+            micRecorder.start();
+            isRecordingMic = true;
+            emitMicState(true, null);
+        } catch (Exception e) {
+            isRecordingMic = false;
+            emitMicState(false, "Não foi possível iniciar a gravação do microfone.");
+        }
+    }
+
+    private void stopMicRecordingInternal(boolean notifyReady) {
+        if (micRecorder == null) return;
+        try {
+            if (isRecordingMic) micRecorder.stop();
+        } catch (Exception ignored) {}
+        try { micRecorder.reset(); } catch (Exception ignored) {}
+        try { micRecorder.release(); } catch (Exception ignored) {}
+        micRecorder = null;
+        isRecordingMic = false;
+        emitMicState(false, null);
+        if (notifyReady) {
+            File out = new File(getWorkDir(), "custom_audio.m4a");
+            if (out.exists() && out.length() > 128) {
+                try {
+                    JSONObject o = new JSONObject();
+                    o.put("ok", true);
+                    o.put("name", "Voz gravada ✓");
+                    emitJs("window.__onLocalAudioReady && window.__onLocalAudioReady(" + o.toString() + ");");
+                } catch (Exception ignored) {}
+            }
+        }
+    }
+
+    private void emitMicState(boolean recording, String error) {
+        try {
+            JSONObject o = new JSONObject();
+            o.put("recording", recording);
+            if (error != null) o.put("error", error);
+            emitJs("window.__onMicState && window.__onMicState(" + o.toString() + ");");
+        } catch (Exception ignored) {}
     }
 
     @Override
@@ -432,6 +567,7 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        stopMicRecordingInternal(false);
         executor.shutdownNow();
         if (webView != null) {
             webView.destroy();
@@ -449,8 +585,7 @@ public class MainActivity extends Activity {
         } catch (Exception ignored) {}
     }
 
-    private void emitResultToJs(final JSONObject payload) {
-        final String js = "window.__onAndroidStickerResult && window.__onAndroidStickerResult(" + payload.toString() + ");";
+    private void emitJs(final String js) {
         mainHandler.post(() -> {
             if (webView != null) {
                 webView.evaluateJavascript(js, null);
@@ -458,43 +593,172 @@ public class MainActivity extends Activity {
         });
     }
 
+    private void emitResultToJs(final JSONObject payload) {
+        emitJs("window.__onAndroidStickerResult && window.__onAndroidStickerResult(" + payload.toString() + ");");
+    }
+
     private void emitPacksUpdatedToJs() {
         executor.execute(() -> {
             final String packsJson = StickerStore.getPacksSummaryJson(MainActivity.this, APP_ORIGIN);
-            final String js = "window.__onAndroidPacksUpdated && window.__onAndroidPacksUpdated(" + packsJson + ");";
-            mainHandler.post(() -> {
-                if (webView != null) {
-                    webView.evaluateJavascript(js, null);
-                }
-            });
+            emitJs("window.__onAndroidPacksUpdated && window.__onAndroidPacksUpdated(" + packsJson + ");");
         });
     }
 
     private final class AndroidStickerBridge {
         @JavascriptInterface
-        public boolean isNativeApp() {
-            return true;
-        }
+        public boolean isNativeApp() { return true; }
 
         @JavascriptInterface
-        public void setCanHandleBack(boolean canHandle) {
-            canJsHandleBack = canHandle;
-        }
+        public void setCanHandleBack(boolean canHandle) { canJsHandleBack = canHandle; }
 
         @JavascriptInterface
         public void hapticTick() {
             mainHandler.post(() -> {
-                if (rootLayout != null) {
-                    rootLayout.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
-                }
+                if (rootLayout != null) rootLayout.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
             });
         }
 
         @JavascriptInterface
         public void hapticSuccess() {
             mainHandler.post(() -> {
-                if (rootLayout != null) {
-                    rootLayout.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
+                if (rootLayout != null) rootLayout.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
+            });
+        }
+
+        @JavascriptInterface
+        public void pickVideo() {
+            mainHandler.post(() -> {
+                Intent intent = new Intent(Intent.ACTION_GET_CONTENT);
+                intent.addCategory(Intent.CATEGORY_OPENABLE);
+                intent.setType("video/*");
+                try {
+                    startActivityForResult(Intent.createChooser(intent, "Escolher vídeo"), REQ_PICK_VIDEO);
+                } catch (ActivityNotFoundException ignored) {}
+            });
+        }
+
+        @JavascriptInterface
+        public void recordVideo() {
+            mainHandler.post(() -> {
+                Intent intent = new Intent(MediaStore.ACTION_VIDEO_CAPTURE);
+                intent.putExtra(MediaStore.EXTRA_DURATION_LIMIT, 15);
+                try {
+                    startActivityForResult(intent, REQ_RECORD_VIDEO);
+                } catch (ActivityNotFoundException e) {
+                    pickVideo();
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void loadDemoVideo() {
+            executor.execute(() -> {
+                try {
+                    File outVideo = new File(getWorkDir(), "input_video.mp4");
+                    try (InputStream in = getAssets().open("defaults/demo_sample.mp4");
+                         FileOutputStream out = new FileOutputStream(outVideo)) {
+                        byte[] buf = new byte[16384];
+                        int n;
+                        while ((n = in.read(buf)) != -1) out.write(buf, 0, n);
+                        out.getFD().sync();
+                    }
+                    //noinspection ResultOfMethodCallIgnored
+                    new File(getWorkDir(), "custom_audio.m4a").delete();
+                    prepareVideoAndEmit(outVideo, "Exemplo");
+                } catch (Exception e) {
+                    try {
+                        JSONObject err = new JSONObject();
+                        err.put("ok", false);
+                        err.put("error", "Falha ao abrir vídeo exemplo offline.");
+                        emitJs("window.__onLocalVideoReady && window.__onLocalVideoReady(" + err.toString() + ");");
+                    } catch (Exception ignored) {}
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void pickAudio() {
+            mainHandler.post(() -> {
+                Intent intent = new Intent(Intent.ACTION_GET_CONTENT);
+                intent.addCategory(Intent.CATEGORY_OPENABLE);
+                intent.setType("audio/*");
+                try {
+                    startActivityForResult(Intent.createChooser(intent, "Escolher áudio"), REQ_PICK_AUDIO);
+                } catch (ActivityNotFoundException ignored) {}
+            });
+        }
+
+        @JavascriptInterface
+        public void clearCustomAudio() {
+            executor.execute(() -> {
+                //noinspection ResultOfMethodCallIgnored
+                new File(getWorkDir(), "custom_audio.m4a").delete();
+            });
+        }
+
+        @JavascriptInterface
+        public void startMicRecording() {
+            mainHandler.post(() -> {
+                if (Build.VERSION.SDK_INT >= 23 && checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                    requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, REQ_MIC_PERMISSION);
+                } else {
+                    beginMicRecordingInternal();
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void stopMicRecording() {
+            mainHandler.post(() -> stopMicRecordingInternal(true));
+        }
+
+        @JavascriptInterface
+        public void startLocalStickerJob(final String paramsJson) {
+            executor.execute(() -> {
+                try {
+                    JSONObject params = new JSONObject(paramsJson);
+                    File videoFile = new File(getWorkDir(), "input_video.mp4");
+                    File customAudio = new File(getWorkDir(), "custom_audio.m4a");
+                    LocalStickerEngine.process(
+                            MainActivity.this,
+                            videoFile,
+                            customAudio.exists() ? customAudio : null,
+                            params,
+                            APP_ORIGIN,
+                            new LocalStickerEngine.Callback() {
+                                @Override
+                                public void onProgress(int percent, int stepIndex, String stepLabel, float elapsedSec) {
+                                    try {
+                                        JSONObject p = new JSONObject();
+                                        p.put("percent", percent);
+                                        p.put("stepIndex", stepIndex);
+                                        p.put("stepLabel", stepLabel);
+                                        p.put("elapsedSec", Math.round(elapsedSec * 10.0) / 10.0);
+                                        emitJs("window.__onLocalJobProgress && window.__onLocalJobProgress(" + p.toString() + ");");
+                                    } catch (Exception ignored) {}
+                                }
+
+                                @Override
+                                public void onDone(JSONObject resultJson) {
+                                    emitJs("window.__onLocalJobDone && window.__onLocalJobDone(" + resultJson.toString() + ");");
+                                }
+
+                                @Override
+                                public void onError(String message) {
+                                    try {
+                                        JSONObject err = new JSONObject();
+                                        err.put("error", message);
+                                        emitJs("window.__onLocalJobError && window.__onLocalJobError(" + err.toString() + ");");
+                                    } catch (Exception ignored) {}
+                                }
+                            }
+                    );
+                } catch (Exception e) {
+                    try {
+                        JSONObject err = new JSONObject();
+                        err.put("error", e.getMessage() != null ? e.getMessage() : "Erro ao processar figurinha.");
+                        emitJs("window.__onLocalJobError && window.__onLocalJobError(" + err.toString() + ");");
+                    } catch (Exception ignored) {}
                 }
             });
         }
@@ -507,30 +771,16 @@ public class MainActivity extends Activity {
                 boolean hasSmb = WhitelistCheck.isWhatsAppSmbAppInstalled(pm);
                 List<StickerStore.PackRecord> allPacks = StickerStore.loadPacks(MainActivity.this);
                 int totalStickers = 0;
-                for (StickerStore.PackRecord p : allPacks) {
-                    totalStickers += p.userStickers.size();
-                }
+                for (StickerStore.PackRecord p : allPacks) totalStickers += p.userStickers.size();
 
                 JSONObject o = new JSONObject();
-                o.put("appVersion", "2.0.0");
+                o.put("appVersion", "3.0.0");
+                o.put("offlineEngine", true);
                 o.put("whatsappInstalled", hasConsumer || hasSmb);
                 o.put("whatsappConsumer", hasConsumer);
                 o.put("whatsappBusiness", hasSmb);
                 o.put("totalPacks", allPacks.size());
                 o.put("totalStickers", totalStickers);
-
-                if (!allPacks.isEmpty()) {
-                    StickerStore.PackRecord active = allPacks.get(0);
-                    o.put("activePackId", active.identifier);
-                    o.put("activePackName", active.name);
-                    o.put("userStickerCount", active.userStickers.size());
-                    o.put("activePackWhitelisted", WhitelistCheck.isWhitelistedInAnyInstalled(MainActivity.this, active.identifier));
-                } else {
-                    o.put("activePackId", "");
-                    o.put("activePackName", "ZapSticker Som");
-                    o.put("userStickerCount", 0);
-                    o.put("activePackWhitelisted", false);
-                }
                 return o.toString();
             } catch (Exception e) {
                 return "{}";
@@ -543,27 +793,30 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface
-        public void addStickerToWhatsApp(final String jsonStr) {
+        public void addDraftStickerToWhatsApp(final String jsonStr) {
             executor.execute(() -> {
                 try {
                     JSONObject req = new JSONObject(jsonStr);
-                    String webpUrl = req.optString("webpUrl", "");
-                    String opusUrl = req.has("opusUrl") && !req.isNull("opusUrl") ? req.optString("opusUrl", null) : null;
-                    String trayUrl = req.has("trayUrl") && !req.isNull("trayUrl") ? req.optString("trayUrl", null) : null;
                     String title = req.optString("title", "Figurinha");
                     String packName = req.optString("packName", "ZapSticker Som");
                     String targetPackId = req.has("targetPackId") && !req.isNull("targetPackId")
                             ? req.optString("targetPackId", null) : null;
                     boolean createNewPack = req.optBoolean("createNewPack", false);
+                    boolean hasAudio = req.optBoolean("hasAudio", false);
 
-                    StickerStore.AddResult added = StickerStore.addSticker(
+                    File draftDir = getDraftDir();
+                    File webpFile = new File(draftDir, "draft_sticker.webp");
+                    File soundFile = hasAudio ? new File(draftDir, "draft_sound.m4a") : null;
+                    File trayFile = new File(draftDir, "draft_tray.png");
+
+                    StickerStore.AddResult added = StickerStore.addStickerFromLocalFiles(
                             MainActivity.this,
                             targetPackId,
                             packName,
                             title,
-                            webpUrl,
-                            opusUrl,
-                            trayUrl,
+                            webpFile,
+                            soundFile,
+                            trayFile,
                             createNewPack
                     );
 
@@ -571,14 +824,15 @@ public class MainActivity extends Activity {
                     lastPackId = added.packId;
                     lastPackName = added.packName;
                     lastUserCount = added.userCount;
+                    lastWasUpdate = added.rotatedId;
 
                     emitPacksUpdatedToJs();
-                    mainHandler.post(() -> launchWhatsAppIntent(added, createNewPack));
+                    mainHandler.post(() -> launchWhatsAppIntent(added));
                 } catch (Exception e) {
                     try {
                         JSONObject err = new JSONObject();
                         err.put("ok", false);
-                        err.put("error", e.getMessage() != null ? e.getMessage() : "Erro ao salvar figurinha no app.");
+                        err.put("error", e.getMessage() != null ? e.getMessage() : "Erro ao salvar figurinha.");
                         emitResultToJs(err);
                     } catch (Exception ignored) {}
                 }
@@ -588,28 +842,30 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public void pushPackToWhatsApp(final String packId) {
             executor.execute(() -> {
-                StickerStore.PackRecord pack = StickerStore.findPack(MainActivity.this, packId);
-                if (pack == null) {
+                try {
+                    StickerStore.AddResult res = StickerStore.preparePackForWhatsAppPush(MainActivity.this, packId);
+                    if (res == null) {
+                        JSONObject err = new JSONObject();
+                        err.put("ok", false);
+                        err.put("error", "Pack não encontrado neste celular.");
+                        emitResultToJs(err);
+                        return;
+                    }
+                    notifyPackChanged(res.packId);
+                    lastPackId = res.packId;
+                    lastPackName = res.packName;
+                    lastUserCount = res.userCount;
+                    lastWasUpdate = res.rotatedId;
+                    emitPacksUpdatedToJs();
+                    mainHandler.post(() -> launchWhatsAppIntent(res));
+                } catch (Exception e) {
                     try {
                         JSONObject err = new JSONObject();
                         err.put("ok", false);
-                        err.put("error", "Pack nao encontrado neste celular.");
+                        err.put("error", e.getMessage() != null ? e.getMessage() : "Erro ao enviar pack ao WhatsApp.");
                         emitResultToJs(err);
                     } catch (Exception ignored) {}
-                    return;
                 }
-                notifyPackChanged(pack.identifier);
-                StickerStore.AddResult summary = new StickerStore.AddResult(
-                        pack.identifier,
-                        pack.name,
-                        pack.userStickers.size(),
-                        StickerStore.getEffectiveStickersForPack(pack).size(),
-                        pack.imageDataVersion
-                );
-                lastPackId = pack.identifier;
-                lastPackName = pack.name;
-                lastUserCount = pack.userStickers.size();
-                mainHandler.post(() -> launchWhatsAppIntent(summary, false));
             });
         }
 
@@ -660,7 +916,7 @@ public class MainActivity extends Activity {
         }
     }
 
-    private void launchWhatsAppIntent(StickerStore.AddResult added, boolean forceNewPack) {
+    private void launchWhatsAppIntent(StickerStore.AddResult added) {
         PackageManager pm = getPackageManager();
         boolean hasConsumer = WhitelistCheck.isWhatsAppConsumerAppInstalled(pm);
         boolean hasSmb = WhitelistCheck.isWhatsAppSmbAppInstalled(pm);
@@ -669,25 +925,8 @@ public class MainActivity extends Activity {
             try {
                 JSONObject err = new JSONObject();
                 err.put("ok", false);
-                err.put("error", "WhatsApp nao encontrado neste celular.");
+                err.put("error", "WhatsApp não encontrado neste celular.");
                 emitResultToJs(err);
-            } catch (Exception ignored) {}
-            return;
-        }
-
-        boolean consumerHas = !hasConsumer || WhitelistCheck.isStickerPackWhitelistedInConsumer(this, added.packId);
-        boolean smbHas = !hasSmb || WhitelistCheck.isStickerPackWhitelistedInSmb(this, added.packId);
-
-        if (!forceNewPack && consumerHas && smbHas) {
-            try {
-                JSONObject ok = new JSONObject();
-                ok.put("ok", true);
-                ok.put("alreadyWhitelisted", true);
-                ok.put("packId", added.packId);
-                ok.put("packName", added.packName);
-                ok.put("userCount", added.userCount);
-                ok.put("message", "Figurinha salva no seu pack \"" + added.packName + "\"! Abra a aba de figurinhas no WhatsApp (ou toque em \"Novo pack\" se quiser criar um pacote separado).");
-                emitResultToJs(ok);
             } catch (Exception ignored) {}
             return;
         }
@@ -697,6 +936,9 @@ public class MainActivity extends Activity {
         intent.putExtra("sticker_pack_id", added.packId);
         intent.putExtra("sticker_pack_authority", StickerContentProvider.AUTHORITY);
         intent.putExtra("sticker_pack_name", added.packName);
+
+        boolean consumerHas = !hasConsumer || WhitelistCheck.isStickerPackWhitelistedInConsumer(this, added.packId);
+        boolean smbHas = !hasSmb || WhitelistCheck.isStickerPackWhitelistedInSmb(this, added.packId);
 
         try {
             if (hasConsumer && !consumerHas && hasSmb && !smbHas) {
@@ -714,7 +956,7 @@ public class MainActivity extends Activity {
             try {
                 JSONObject err = new JSONObject();
                 err.put("ok", false);
-                err.put("error", "Nao foi possivel abrir o WhatsApp. Verifique se o app esta atualizado na Play Store.");
+                err.put("error", "Não foi possível abrir o WhatsApp. Verifique se o app está atualizado na Play Store.");
                 emitResultToJs(err);
             } catch (Exception ignored) {}
         }

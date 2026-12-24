@@ -1663,7 +1663,15 @@ progress:indeterminate::-webkit-progress-value {
 
 .pack-footer-actions {
   display: flex;
+  align-items: center;
   gap: 8px;
+}
+
+.pack-footer-actions .btn-primary {
+  min-block-size: 46px;
+  padding: 10px 12px;
+  font-size: 0.86rem;
+  white-space: nowrap;
 }
 
 /* BOTTOM NAVIGATION */
