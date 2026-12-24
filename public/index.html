@@ -3,653 +3,346 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-  <title>ZapSticker Som — Criador Mobile de Figurinhas com Áudio para WhatsApp</title>
-  <meta name="description" content="Suba um vídeo, corte, adicione legenda meme, efeitos de voz e gere figurinhas animadas oficiais 512x512 para WhatsApp com áudio sincronizado.">
-  <meta name="theme-color" content="#0d1713">
-  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230d1713'/%3E%3Cpath d='M11 11v10l8-5-8-5Z' fill='%2320c574'/%3E%3Cpath d='M22 10a7 7 0 0 1 0 12' stroke='%2320c574' stroke-width='2.5' stroke-linecap='round' fill='none'/%3E%3C/svg%3E">
+  <title>Criar Figurinha com Áudio — WhatsApp</title>
+  <meta name="description" content="Crie figurinhas animadas com áudio embutido para o WhatsApp de forma simples e rápida no celular.">
+  <meta name="theme-color" content="#5c647d">
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='9' fill='%231cc861'/%3E%3Cpath d='M11 10.5v11l9-5.5-9-5.5Z' fill='%23ffffff'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="/styles.css">
 </head>
 <body>
-  <a href="#main-title" class="skip-link visually-hidden">Pular para o estúdio</a>
+  <a href="#page-heading" class="skip-link">Pular para o conteúdo</a>
 
-  <header class="topbar">
+  <header class="app-topbar">
     <div class="topbar-inner">
-      <div class="brand">
-        <span class="brand-mark" aria-hidden="true">
-          <svg viewBox="0 0 28 28" width="24" height="24" fill="none">
-            <rect x="2" y="2" width="24" height="24" rx="7" fill="currentColor" fill-opacity="0.16" stroke="currentColor" stroke-width="2"/>
-            <path d="M9.5 10.5v7l6-3.5-6-3.5Z" fill="currentColor"/>
-            <path d="M18.5 9.5a5 5 0 0 1 0 9M21 7.5a8 8 0 0 1 0 13" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
-          </svg>
-        </span>
-        <div class="brand-copy">
-          <span class="brand-name">ZapSticker Som</span>
-          <span class="brand-tag">512×512 • Áudio Sincronizado</span>
-        </div>
-      </div>
+      <button type="button" id="btn-top-close" class="topbar-icon-btn" aria-label="Voltar ao início" hidden>
+        <svg aria-hidden="true" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
+          <path d="M18 6 6 18M6 6l12 12"/>
+        </svg>
+      </button>
+      <span id="topbar-spacer" class="topbar-spacer" aria-hidden="true"></span>
 
-      <nav class="topbar-actions" aria-label="Ações rápidas">
-        <button type="button" id="btn-open-guide" class="ghost-btn" aria-label="Como usar no WhatsApp">
-          <svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <circle cx="12" cy="12" r="10"/>
-            <path d="M9.1 9a3 3 0 0 1 5.8 1c0 2-3 3-3 3"/>
-            <circle cx="12" cy="17" r="0.5" fill="currentColor"/>
-          </svg>
-          <span class="hide-xs">Como enviar</span>
-        </button>
+      <h1 id="page-heading" class="topbar-title" tabindex="-1">Criar figurinha</h1>
 
-        <button type="button" id="btn-open-pack" class="pack-pill-btn">
-          <svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/>
-            <polyline points="3.29 7 12 12 20.71 7"/>
-            <line x1="12" y1="22" x2="12" y2="12"/>
-          </svg>
-          <span>Pacote</span>
-          <span id="pack-count-badge" class="count-chip">0</span>
-        </button>
-      </nav>
+      <button type="button" id="btn-open-pack" class="topbar-pack-btn" aria-label="Abrir pacote de figurinhas criadas">
+        <span>Pack</span>
+        <span id="pack-count-badge" class="pack-count">0</span>
+      </button>
     </div>
   </header>
 
-  <main id="studio-main" class="app-shell">
-    <!-- Live announcement region for assistive technologies -->
+  <main class="sheet-container">
     <div id="live-announcer" class="visually-hidden" role="status" aria-live="polite" aria-atomic="true"></div>
 
-    <!-- Error alert banner -->
-    <div id="error-banner" class="alert-banner" role="alert" hidden>
-      <span id="error-banner-text"></span>
-      <button type="button" id="btn-dismiss-error" class="icon-close-btn" aria-label="Fechar aviso">✕</button>
-    </div>
-
-    <!-- HERO & UPLOAD STAGE -->
-    <section id="upload-stage" class="upload-stage">
-      <div class="hero-intro">
-        <h1 id="main-title" tabindex="-1">Transforme qualquer vídeo em figurinha com áudio pro WhatsApp</h1>
-        <p class="hero-lead">
-          Corte o momento exato, enquadre no quadrado oficial <strong>512×512</strong> com peso garantido abaixo de <strong>500 KB</strong> e gere o áudio sincronizado pronto para mandar na conversa.
-        </p>
+    <div class="sheet-card">
+      <!-- Error Banner -->
+      <div id="error-banner" class="error-toast" role="alert" hidden>
+        <span id="error-banner-text"></span>
+        <button type="button" id="btn-dismiss-error" class="toast-close-btn" aria-label="Fechar aviso">✕</button>
       </div>
 
-      <div id="dropzone" class="upload-card">
-        <div class="upload-visual" aria-hidden="true">
-          <svg viewBox="0 0 48 48" width="44" height="44" fill="none">
-            <rect x="4" y="6" width="40" height="36" rx="11" fill="currentColor" fill-opacity="0.12" stroke="currentColor" stroke-width="2.4"/>
-            <path d="M24 31V17m0 0-6 6m6-6 6 6" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
-          </svg>
-        </div>
-
-        <h2>Escolha um vídeo da galeria</h2>
-        <p class="upload-hint">MP4, MOV ou WebM até 85 MB • Vertical, horizontal ou quadrado</p>
-
-        <div class="upload-cta-stack">
-          <div id="btn-pick-video" class="primary-btn file-picker-btn">
-            <input type="file" id="input-video-file" class="file-input-overlay" accept="video/*,video/mp4,video/quicktime,video/webm" aria-label="Subir vídeo do celular">
-            <svg aria-hidden="true" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
-              <polyline points="17 8 12 3 7 8"/>
-              <line x1="12" y1="3" x2="12" y2="15"/>
+      <!-- STEP 1: UPLOAD VIDEO -->
+      <section id="view-upload" class="view-section">
+        <div class="upload-box">
+          <div class="upload-badge-icon" aria-hidden="true">
+            <svg viewBox="0 0 48 48" width="42" height="42" fill="none">
+              <rect x="5" y="7" width="38" height="34" rx="11" fill="#1cc861" fill-opacity="0.14" stroke="#18b255" stroke-width="2.4"/>
+              <path d="M20 18.5v11l9.5-5.5-9.5-5.5Z" fill="#18b255"/>
             </svg>
-            <span>Subir vídeo do celular</span>
           </div>
 
-          <div class="upload-secondary-row">
-            <div id="btn-record-camera" class="secondary-btn file-picker-btn">
-              <input type="file" id="input-camera-file" class="file-input-overlay" accept="video/*" capture="environment" aria-label="Gravar vídeo agora com a câmera">
-              <svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <path d="M23 7l-7 5 7 5V7z"/>
-                <rect x="1" y="5" width="15" height="14" rx="2" ry="2"/>
+          <h2 class="upload-title">Pode mandar seu vídeo que eu transformo em figurinha com som</h2>
+          <p class="upload-subtitle">
+            Escolha um vídeo da galeria, ajuste o quadrado e o trecho de até 10 segundos — a figurinha já sai com o áudio junto.
+          </p>
+
+          <div class="upload-buttons">
+            <div class="green-pill-btn file-picker-btn">
+              <input type="file" id="input-video-file" class="file-input-overlay" accept="video/*,video/mp4,video/quicktime,video/webm" aria-label="Escolher vídeo da galeria">
+              <svg aria-hidden="true" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+                <polyline points="17 8 12 3 7 8"/>
+                <line x1="12" y1="3" x2="12" y2="15"/>
               </svg>
-              <span>Gravar agora</span>
+              <span>Escolher vídeo da galeria</span>
             </div>
 
-            <button type="button" id="btn-load-demo" class="secondary-btn">
-              <svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <polygon points="5 3 19 12 5 21 5 3"/>
-              </svg>
-              <span>Testar com exemplo</span>
+            <div class="upload-row-secondary">
+              <div class="soft-pill-btn file-picker-btn">
+                <input type="file" id="input-camera-file" class="file-input-overlay" accept="video/*" capture="environment" aria-label="Gravar vídeo com a câmera">
+                <span>📹 Gravar agora</span>
+              </div>
+
+              <button type="button" id="btn-load-demo" class="soft-pill-btn">
+                <span>▶ Vídeo exemplo</span>
+              </button>
+            </div>
+          </div>
+
+          <div id="upload-progress-wrap" class="upload-progress" hidden>
+            <div class="upload-progress-text">
+              <label for="upload-progress-bar" id="upload-progress-label">Carregando vídeo...</label>
+              <span id="upload-progress-pct">0%</span>
+            </div>
+            <progress id="upload-progress-bar" max="100" value="0"></progress>
+          </div>
+        </div>
+      </section>
+
+      <!-- STEP 2: INTUITIVE STICKER EDITOR (MATCHING REFERENCE SCREENSHOTS) -->
+      <section id="view-editor" class="view-section" hidden>
+        <form id="editor-form" class="intuitive-editor">
+          <!-- 1:1 Rounded Square Preview Stage with Pinch & Drag -->
+          <div class="stage-outer">
+            <div id="sticker-stage" class="sticker-stage is-cover" aria-label="Área da figurinha. Arraste com um dedo ou faça pinça com dois dedos para ajustar.">
+              <video id="editor-video" class="stage-video" width="512" height="512" playsinline></video>
+
+              <!-- Optional Live Text Caption Preview -->
+              <div class="caption-overlay" aria-hidden="true">
+                <div id="preview-top-text" class="live-caption"></div>
+                <div id="preview-bottom-text" class="live-caption"></div>
+              </div>
+
+              <!-- Sound Badge top-right -->
+              <button type="button" id="btn-stage-sound" class="stage-sound-pill" aria-pressed="true" aria-label="Alternar som da figurinha">
+                <span id="stage-sound-icon" aria-hidden="true">🔊</span>
+                <span id="stage-sound-text">Com som</span>
+              </button>
+
+              <!-- Floating Gesture Hint Pill (matches screenshot) -->
+              <div id="gesture-hint-pill" class="gesture-hint-pill" aria-hidden="true">
+                Arraste e use a pinça pra ajustar
+              </div>
+            </div>
+          </div>
+
+          <!-- Mode Toggle: Cortar no quadrado | Mostrar inteira -->
+          <div class="pill-segmented two-cols" role="radiogroup" aria-label="Modo de enquadramento">
+            <label class="pill-seg-item">
+              <input type="radio" name="fitMode" value="cover" checked>
+              <span>Cortar no quadrado</span>
+            </label>
+            <label class="pill-seg-item">
+              <input type="radio" name="fitMode" value="contain">
+              <span>Mostrar inteira</span>
+            </label>
+          </div>
+
+          <!-- Zoom Slider (visible only in "Cortar no quadrado", exact match to screenshot) -->
+          <div id="zoom-row" class="inline-control-row">
+            <label for="range-zoom" class="row-label">Zoom</label>
+            <input type="range" id="range-zoom" class="clean-slider" min="1" max="3" step="0.02" value="1">
+          </div>
+
+          <!-- Velocidade Row: 1x | 1,1x | 1,2x | 1,3x -->
+          <div class="inline-control-row">
+            <span class="row-label" id="speed-group-label">Velocidade</span>
+            <div class="pill-segmented four-cols flex-1" role="radiogroup" aria-labelledby="speed-group-label">
+              <label class="pill-seg-item">
+                <input type="radio" name="speed" value="1" checked>
+                <span>1x</span>
+              </label>
+              <label class="pill-seg-item">
+                <input type="radio" name="speed" value="1.1">
+                <span>1,1x</span>
+              </label>
+              <label class="pill-seg-item">
+                <input type="radio" name="speed" value="1.2">
+                <span>1,2x</span>
+              </label>
+              <label class="pill-seg-item">
+                <input type="radio" name="speed" value="1.3">
+                <span>1,3x</span>
+              </label>
+            </div>
+          </div>
+
+          <!-- Centered "▶ Ver o trecho" Pill Button -->
+          <div class="center-action-row">
+            <button type="button" id="btn-preview-slice" class="ver-trecho-btn">
+              <span id="preview-slice-icon" aria-hidden="true">▶</span>
+              <span id="preview-slice-label">Ver o trecho</span>
             </button>
           </div>
-        </div>
 
-        <!-- Automatic detector for videos attached in chat (+ button) if mobile preview WebView blocks file chooser -->
-        <div id="chat-uploads-box" class="chat-uploads-box" hidden>
-          <span class="chat-uploads-title">Vídeos anexados por você no chat:</span>
-          <div id="chat-uploads-list" class="chat-uploads-list"></div>
-        </div>
+          <!-- Visual Green Selection Timeline Trimmer Bar -->
+          <div class="trimmer-block">
+            <div id="timeline-track" class="timeline-track" aria-label="Barra de seleção do trecho do vídeo">
+              <div id="trim-playhead" class="trim-playhead" aria-hidden="true"></div>
 
-        <details class="url-import-details">
-          <summary>Não abriu a galeria no preview? Veja alternativas</summary>
-          <p class="dub-desc">Alguns visualizadores internos de apps bloqueiam o seletor de arquivos em <code>localhost</code>. Você pode <strong>anexar o vídeo pelo botão + do chat</strong> (ele aparece aqui na hora), colar um link direto abaixo ou pedir para publicarmos o link HTTPS para abrir no Chrome:</p>
-          <div class="url-import-row">
-            <label for="input-video-url" class="visually-hidden">Link direto do vídeo</label>
-            <input type="url" id="input-video-url" class="studio-input" placeholder="https://.../video.mp4">
-            <button type="button" id="btn-import-url" class="secondary-btn">Carregar</button>
-          </div>
-        </details>
-
-        <div id="upload-progress-wrap" class="progress-block" hidden>
-          <div class="progress-meta">
-            <label for="upload-progress-bar" id="upload-progress-label">Enviando vídeo...</label>
-            <span id="upload-progress-pct" class="mono-tag">0%</span>
-          </div>
-          <progress id="upload-progress-bar" max="100" value="0"></progress>
-        </div>
-      </div>
-
-      <dl class="spec-grid">
-        <div class="spec-item">
-          <dt>Figurinha Oficial</dt>
-          <dd>WebP animado 512×512 sempre abaixo de 500 KB</dd>
-        </div>
-        <div class="spec-item">
-          <dt>Áudio de Conversa</dt>
-          <dd>Nota de voz Opus (.ogg) nativa + MP3 e efeitos</dd>
-        </div>
-        <div class="spec-item">
-          <dt>Pronto pro Celular</dt>
-          <dd>Compartilhamento direto e pacotes .wastickers</dd>
-        </div>
-      </dl>
-    </section>
-
-    <!-- WORKSPACE: EDITOR + RESULT PREVIEW -->
-    <div id="workspace-grid" class="workspace-grid" hidden>
-      <!-- LEFT / TOP COLUMN: INTERACTIVE 512x512 STICKER EDITOR -->
-      <section id="editor-panel" class="studio-card" aria-labelledby="editor-heading">
-        <div class="card-header-row">
-          <div>
-            <h2 id="editor-heading">Estúdio da Figurinha</h2>
-            <p id="source-file-meta" class="subtle-meta">Vídeo carregado</p>
-          </div>
-          <button type="button" id="btn-change-video" class="ghost-btn-sm">
-            Trocar vídeo
-          </button>
-        </div>
-
-        <!-- 1:1 Interactive 512x512 Preview Frame -->
-        <div class="stage-wrapper">
-          <div id="sticker-stage" class="sticker-stage shape-rounded fit-cover" aria-label="Prévia 512 por 512 da figurinha. Arraste para ajustar o enquadramento.">
-            <video id="editor-video" class="stage-video-blur" playsinline muted aria-hidden="true"></video>
-            <video id="editor-video-main" class="stage-video-main" width="512" height="512" playsinline></video>
-
-            <!-- Live Text Overlay Preview -->
-            <div id="preview-overlay-layer" class="stage-caption-layer" aria-hidden="true">
-              <div id="preview-top-caption" class="stage-caption caption-top style-meme size-md"></div>
-              <div id="preview-bottom-caption" class="stage-caption caption-bottom style-meme size-md"></div>
-            </div>
-
-            <!-- Floating Stage Controls -->
-            <div class="stage-hud-top">
-              <span id="stage-duration-pill" class="hud-pill mono-tag">0.0s • 512×512</span>
-              <span id="stage-drag-hint" class="hud-pill">Arraste p/ mover</span>
-            </div>
-
-            <div class="stage-hud-bottom">
-              <button type="button" id="btn-toggle-play" class="hud-circle-btn" aria-label="Pausar prévia">
-                <span id="icon-play-state" aria-hidden="true">❚❚</span>
-              </button>
-              <button type="button" id="btn-toggle-mute" class="hud-circle-btn" aria-label="Silenciar áudio da prévia" aria-pressed="false">
-                <span id="icon-mute-state" aria-hidden="true">🔊</span>
-              </button>
-            </div>
-          </div>
-        </div>
-
-        <!-- Mobile Thumb Tabs -->
-        <div class="editor-tabs" role="tablist" aria-label="Ferramentas de edição da figurinha">
-          <button type="button" role="tab" id="tab-btn-cut" aria-selected="true" aria-controls="tab-panel-cut" class="tab-btn">
-            Corte e Quadro
-          </button>
-          <button type="button" role="tab" id="tab-btn-text" aria-selected="false" aria-controls="tab-panel-text" tabindex="-1" class="tab-btn">
-            Legenda Meme
-          </button>
-          <button type="button" role="tab" id="tab-btn-audio" aria-selected="false" aria-controls="tab-panel-audio" tabindex="-1" class="tab-btn">
-            Áudio e Voz
-          </button>
-        </div>
-
-        <form id="editor-form" class="editor-controls">
-          <!-- TAB 1: CUT & FRAMING -->
-          <div id="tab-panel-cut" role="tabpanel" aria-labelledby="tab-btn-cut" class="tab-panel">
-            <div class="control-group">
-              <div class="label-row">
-                <label for="range-start">Início do corte</label>
-                <span id="val-start" class="mono-tag">0.0s</span>
-              </div>
-              <input type="range" id="range-start" min="0" max="10" step="0.1" value="0">
-            </div>
-
-            <div class="control-group">
-              <div class="label-row">
-                <label for="range-duration">Duração do trecho (máx. WhatsApp: 9.5s)</label>
-                <span id="val-duration" class="mono-tag">3.5s</span>
-              </div>
-              <input type="range" id="range-duration" min="0.5" max="9.5" step="0.1" value="3.5">
-              <div class="chip-row" role="group" aria-label="Atalhos de duração">
-                <button type="button" class="preset-chip" data-duration="1.8">1.8s Rápido</button>
-                <button type="button" class="preset-chip is-active" data-duration="3.5">3.5s Ideal</button>
-                <button type="button" class="preset-chip" data-duration="5.5">5.5s Médio</button>
-                <button type="button" class="preset-chip" data-duration="8.0">8.0s Longo</button>
+              <div id="trim-window" class="trim-window">
+                <button type="button" id="trim-handle-left" class="trim-handle handle-left" aria-label="Ajustar início do trecho"></button>
+                <div id="trim-body" class="trim-body" aria-label="Arrastar posição do trecho"></div>
+                <button type="button" id="trim-handle-right" class="trim-handle handle-right" aria-label="Ajustar fim do trecho"></button>
               </div>
             </div>
 
-            <fieldset class="control-fieldset">
-              <legend>Enquadramento 512×512</legend>
-              <div class="segmented-grid cols-3">
-                <label class="seg-option">
-                  <input type="radio" name="fitMode" value="cover" checked>
-                  <span>Preencher</span>
-                </label>
-                <label class="seg-option">
-                  <input type="radio" name="fitMode" value="contain-transparent">
-                  <span>Transparente</span>
-                </label>
-                <label class="seg-option">
-                  <input type="radio" name="fitMode" value="contain-blur">
-                  <span>Fundo Blur</span>
-                </label>
-              </div>
-            </fieldset>
-
-            <div id="zoom-controls-wrap" class="control-group">
-              <div class="label-row">
-                <label for="range-zoom">Zoom no assunto</label>
-                <div class="inline-actions">
-                  <span id="val-zoom" class="mono-tag">1.0×</span>
-                  <button type="button" id="btn-reset-crop" class="text-link-btn">Centralizar</button>
-                </div>
-              </div>
-              <input type="range" id="range-zoom" min="1" max="2.4" step="0.05" value="1">
-            </div>
-
-            <fieldset class="control-fieldset">
-              <legend>Recorte da figurinha</legend>
-              <div class="segmented-grid cols-4">
-                <label class="seg-option">
-                  <input type="radio" name="shape" value="rounded" checked>
-                  <span>Arredondada</span>
-                </label>
-                <label class="seg-option">
-                  <input type="radio" name="shape" value="border">
-                  <span>Adesivo</span>
-                </label>
-                <label class="seg-option">
-                  <input type="radio" name="shape" value="circle">
-                  <span>Redonda</span>
-                </label>
-                <label class="seg-option">
-                  <input type="radio" name="shape" value="square">
-                  <span>Quadrada</span>
-                </label>
-              </div>
-            </fieldset>
-
-            <div class="split-row">
-              <div class="control-group">
-                <label for="select-speed">Velocidade</label>
-                <select id="select-speed" class="studio-select">
-                  <option value="0.75">0.75× Câmera lenta</option>
-                  <option value="1" selected>1.0× Normal</option>
-                  <option value="1.25">1.25× Dinâmica</option>
-                  <option value="1.5">1.5× Meme rápido</option>
-                  <option value="2">2.0× Turbo</option>
-                </select>
-              </div>
-
-              <div class="control-group check-card-wrap">
-                <label for="chk-boomerang" class="check-row">
-                  <input type="checkbox" id="chk-boomerang">
-                  <span>Loop Boomerang (vai e volta)</span>
-                </label>
-              </div>
-            </div>
+            <p id="trim-time-label" class="trim-time-label">0:00 a 0:05 · 5 s</p>
           </div>
 
-          <!-- TAB 2: MEME CAPTIONS -->
-          <div id="tab-panel-text" role="tabpanel" aria-labelledby="tab-btn-text" class="tab-panel" hidden>
-            <div class="control-group">
-              <label for="input-top-text">Texto no topo (opcional)</label>
-              <input type="text" id="input-top-text" class="studio-input" maxlength="60" placeholder="Ex: QUANDO MANDAM ÁUDIO">
-            </div>
-
-            <div class="control-group">
-              <label for="input-bottom-text">Texto na base (opcional)</label>
-              <input type="text" id="input-bottom-text" class="studio-input" maxlength="60" placeholder="Ex: DE 5 MINUTOS">
-            </div>
-
-            <div class="chip-row" role="group" aria-label="Sugestões rápidas de texto">
-              <button type="button" class="phrase-chip" data-bottom="OLHA O ÁUDIO 👇">OLHA O ÁUDIO 👇</button>
-              <button type="button" class="phrase-chip" data-bottom="AUMENTA O SOM 🔊">AUMENTA O SOM 🔊</button>
-              <button type="button" class="phrase-chip" data-bottom="EU NÃO TANKO 😂">EU NÃO TANKO 😂</button>
-              <button type="button" class="phrase-chip" data-clear="1">Limpar texto</button>
-            </div>
-
-            <fieldset class="control-fieldset">
-              <legend>Estilo da legenda</legend>
-              <div class="segmented-grid cols-3">
-                <label class="seg-option">
-                  <input type="radio" name="textStyle" value="meme" checked>
-                  <span>Meme Borda</span>
-                </label>
-                <label class="seg-option">
-                  <input type="radio" name="textStyle" value="pill">
-                  <span>Caixa Amarela</span>
-                </label>
-                <label class="seg-option">
-                  <input type="radio" name="textStyle" value="clean">
-                  <span>Tarja Escura</span>
-                </label>
+          <!-- Optional Collapsible Extras (keeps main screen 100% clean, 1 tap if needed) -->
+          <details class="extras-accordion">
+            <summary>Personalizar texto ou voz (opcional)</summary>
+            <div class="extras-body">
+              <div class="extras-field">
+                <label for="input-bottom-text">Legenda na figurinha</label>
+                <input type="text" id="input-bottom-text" class="clean-input" maxlength="55" placeholder="Ex: Boa noite 🤪">
               </div>
-            </fieldset>
 
-            <fieldset class="control-fieldset">
-              <legend>Tamanho da fonte</legend>
-              <div class="segmented-grid cols-3">
-                <label class="seg-option">
-                  <input type="radio" name="textSize" value="sm">
-                  <span>Compacta</span>
-                </label>
-                <label class="seg-option">
-                  <input type="radio" name="textSize" value="md" checked>
-                  <span>Média</span>
-                </label>
-                <label class="seg-option">
-                  <input type="radio" name="textSize" value="lg">
-                  <span>Impacto</span>
-                </label>
-              </div>
-            </fieldset>
-          </div>
-
-          <!-- TAB 3: AUDIO & VOICE -->
-          <div id="tab-panel-audio" role="tabpanel" aria-labelledby="tab-btn-audio" class="tab-panel" hidden>
-            <div class="audio-info-note">
-              O WhatsApp usa <strong>.webp</strong> para a figurinha animada e <strong>.ogg (Opus)</strong> para notas de voz. Geramos os dois sincronizados (mais versão vídeo MP4 com som) prontos para enviar juntos.
-            </div>
-
-            <label for="chk-audio-enabled" class="check-row prominent-check">
-              <input type="checkbox" id="chk-audio-enabled" checked>
-              <span>Gerar áudio sincronizado da figurinha</span>
-            </label>
-
-            <div id="audio-settings-body" class="audio-settings-stack">
-              <fieldset class="control-fieldset">
-                <legend>Efeito de voz / meme</legend>
-                <div class="segmented-grid cols-3">
-                  <label class="seg-option">
+              <div class="extras-field">
+                <span class="sub-label" id="voice-fx-label">Efeito no áudio</span>
+                <div class="pill-segmented four-cols" role="radiogroup" aria-labelledby="voice-fx-label">
+                  <label class="pill-seg-item">
                     <input type="radio" name="voiceEffect" value="normal" checked>
-                    <span>Original Limpo</span>
+                    <span>Original</span>
                   </label>
-                  <label class="seg-option">
+                  <label class="pill-seg-item">
                     <input type="radio" name="voiceEffect" value="chipmunk">
                     <span>Esquilo</span>
                   </label>
-                  <label class="seg-option">
+                  <label class="pill-seg-item">
                     <input type="radio" name="voiceEffect" value="deep">
-                    <span>Voz Grave</span>
+                    <span>Grave</span>
                   </label>
-                  <label class="seg-option">
+                  <label class="pill-seg-item">
                     <input type="radio" name="voiceEffect" value="bassmeme">
                     <span>Estourado</span>
                   </label>
-                  <label class="seg-option">
-                    <input type="radio" name="voiceEffect" value="radio">
-                    <span>Telefone</span>
-                  </label>
-                </div>
-              </fieldset>
-
-              <div class="control-group">
-                <div class="label-row">
-                  <label for="range-volume">Volume do áudio</label>
-                  <span id="val-volume" class="mono-tag">100%</span>
-                </div>
-                <input type="range" id="range-volume" min="0.2" max="2.0" step="0.05" value="1">
-              </div>
-
-              <label for="chk-fade-audio" class="check-row">
-                <input type="checkbox" id="chk-fade-audio" checked>
-                <span>Suavizar início e fim (evita estalo no áudio)</span>
-              </label>
-
-              <!-- Optional Custom Voice Dubbing / Audio File Replacement -->
-              <div class="dub-box">
-                <div class="dub-header">
-                  <strong>Dublar ou trocar o áudio (opcional)</strong>
-                  <span id="custom-audio-badge" class="status-tag">Usando som do vídeo</span>
-                </div>
-                <p class="dub-desc">Grave sua voz no microfone ou escolha um áudio de meme para tocar com esta figurinha.</p>
-                <div class="dub-actions">
-                  <button type="button" id="btn-record-mic" class="secondary-btn-sm">
-                    <span id="mic-btn-label">🎙️ Gravar voz</span>
-                  </button>
-                  <div class="secondary-btn-sm file-picker-btn">
-                    <input type="file" id="input-custom-audio" class="file-input-overlay" accept="audio/*" aria-label="Subir arquivo de áudio personalizado">
-                    <span>🎵 Subir áudio</span>
-                  </div>
-                  <button type="button" id="btn-clear-custom-audio" class="ghost-btn-sm" hidden>
-                    Usar som original
-                  </button>
                 </div>
               </div>
+
+              <div class="dub-inline-row">
+                <button type="button" id="btn-record-mic" class="soft-pill-btn sm">
+                  <span id="mic-btn-label">🎙️ Gravar voz por cima</span>
+                </button>
+                <div class="soft-pill-btn sm file-picker-btn">
+                  <input type="file" id="input-custom-audio" class="file-input-overlay" accept="audio/*" aria-label="Escolher outro áudio">
+                  <span>🎵 Trocar áudio</span>
+                </div>
+                <button type="button" id="btn-clear-audio" class="link-cancel-btn sm" hidden>
+                  Usar som original
+                </button>
+              </div>
+              <p id="custom-audio-status" class="tiny-note" hidden></p>
             </div>
+          </details>
+
+          <!-- Processing Progress -->
+          <div id="process-progress-wrap" class="upload-progress" hidden>
+            <div class="upload-progress-text">
+              <label for="process-progress-bar">Processando figurinha com áudio...</label>
+            </div>
+            <progress id="process-progress-bar"></progress>
           </div>
 
-          <!-- Name for sticker / pack item -->
-          <div class="control-group sticker-name-row">
-            <label for="input-sticker-title">Nome da figurinha no pacote</label>
-            <input type="text" id="input-sticker-title" class="studio-input" maxlength="40" value="Figurinha Meme" required>
-          </div>
-
-          <!-- Sticky Mobile Generate Bar -->
-          <div class="sticky-generate-bar">
-            <div id="process-progress-wrap" class="progress-block compact-progress" hidden>
-              <div class="progress-meta">
-                <label for="process-progress-bar" id="process-progress-label">Convertendo WebP 512×512 e áudio Opus...</label>
-              </div>
-              <progress id="process-progress-bar"></progress>
-            </div>
-
-            <button type="submit" id="btn-generate-sticker" class="generate-cta-btn">
-              <svg aria-hidden="true" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round">
-                <path d="M12 3v3m0 12v3M3 12h3m12 0h3m-2.6-6.4-2.1 2.1M8.7 15.3l-2.1 2.1m0-12.8 2.1 2.1m6.6 6.6 2.1 2.1"/>
-              </svg>
-              <span>Processar Figurinha + Áudio</span>
+          <!-- Primary Green Pill CTA + Cancelar -->
+          <div class="cta-footer">
+            <button type="submit" id="btn-submit-slice" class="green-pill-btn lg-glow">
+              Usar esse trecho
+            </button>
+            <button type="button" id="btn-cancel-editor" class="link-cancel-btn">
+              Cancelar
             </button>
           </div>
         </form>
       </section>
 
-      <!-- RIGHT / BOTTOM COLUMN: REAL WHATSAPP PREVIEW & DOWNLOADS -->
-      <section id="result-panel" class="studio-card result-card" aria-labelledby="result-heading" hidden>
-        <div class="card-header-row">
-          <div>
-            <h2 id="result-heading">Pronta pro WhatsApp</h2>
-            <p id="result-spec-summary" class="subtle-meta">512×512 px • Validada</p>
-          </div>
-          <span id="whatsapp-valid-badge" class="valid-pill">✓ Padrão Oficial</span>
-        </div>
+      <!-- STEP 3: UNIFIED SOUND STICKER READY & HOW TO ADD TO WHATSAPP -->
+      <section id="view-result" class="view-section" hidden>
+        <div class="result-stack">
+          <div class="unified-sticker-preview">
+            <p class="tap-listen-hint">Toque na figurinha para ver e ouvir como fica:</p>
 
-        <!-- Realistic WhatsApp Chat Bubble Preview -->
-        <div class="wa-chat-preview">
-          <div class="wa-chat-header">
-            <span class="wa-avatar" aria-hidden="true">ZS</span>
-            <div class="wa-contact-meta">
-              <strong>Prévia na Conversa</strong>
-              <span>Toque na figurinha para testar com som</span>
-            </div>
-          </div>
-
-          <div class="wa-chat-canvas">
-            <!-- Animated 512x512 WebP Sticker Bubble -->
-            <button type="button" id="btn-sticker-tap-play" class="wa-sticker-message" aria-label="Tocar figurinha animada com áudio sincronizado">
-              <img id="result-webp-img" src="data:image/gif;base64,R0lGODlhAQABAAAAACw=" alt="Figurinha animada 512 por 512 gerada" width="196" height="196">
-              <span class="wa-sticker-time">
-                <span id="sticker-tap-hint">🔊 Toque p/ ouvir</span>
-                <span>19:42 ✓✓</span>
+            <!-- Single Unified Sound Sticker Card (NO separate audio bubble!) -->
+            <button type="button" id="btn-play-unified-sticker" class="unified-sticker-btn" aria-label="Tocar figurinha com áudio">
+              <img id="result-webp-img" src="data:image/gif;base64,R0lGODlhAQABAAAAACw=" alt="Figurinha animada criada" width="216" height="216">
+              <span id="unified-sound-badge" class="sticker-speaker-badge">
+                <span id="unified-speaker-icon" aria-hidden="true">🔊</span>
+                <span id="unified-speaker-text">Toque p/ ouvir</span>
               </span>
             </button>
 
-            <!-- Companion Synced WhatsApp Voice Note Bubble -->
-            <div id="wa-voice-bubble" class="wa-voice-bubble">
-              <button type="button" id="btn-voice-play" class="wa-voice-play-btn" aria-label="Reproduzir nota de voz da figurinha">
-                <span id="voice-play-icon" aria-hidden="true">▶</span>
+            <!-- Hidden audio synchronized with the single sticker -->
+            <audio id="result-audio-el" preload="auto"></audio>
+
+            <p id="result-meta-pill" class="result-meta-pill">512×512 · Figurinha com som integrado</p>
+          </div>
+
+          <!-- Clear, Foolproof "Add to my WhatsApp" Action & 3-Step Flow -->
+          <div class="add-whatsapp-card">
+            <h2 class="add-wa-heading">Adicionar figurinha com som no seu WhatsApp</h2>
+            <p class="add-wa-lead">
+              O WhatsApp transforma vídeos curtos <strong>512×512</strong> em <strong>uma única figurinha com som embutido</strong> (ela não vai com áudio separado!).
+            </p>
+
+            <a id="btn-download-for-wa" href="#" download class="green-pill-btn lg-glow">
+              <svg aria-hidden="true" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+                <polyline points="7 10 12 15 17 10"/>
+                <line x1="12" y1="15" x2="12" y2="3"/>
+              </svg>
+              <span>1. Baixar figurinha c/ som no celular</span>
+            </a>
+
+            <ol class="wa-easy-steps">
+              <li>Depois de baixar acima, abra uma conversa no <strong>WhatsApp</strong>.</li>
+              <li>Toque no ícone de <strong>Figurinhas</strong> e depois em <strong>+ Criar</strong>.</li>
+              <li>Escolha o clipe salvo (1º da galeria) com <strong>🔊 Som original</strong> ativo e envie — ela já entra como <strong>figurinha única com som</strong>! (Toque nela → <strong>★ Favoritar</strong>).</li>
+            </ol>
+          </div>
+
+          <!-- Fixed Direct Share (single file, no "mensagem vazia" error!) & Secondary Options -->
+          <div class="result-secondary-actions">
+            <button type="button" id="btn-share-single" class="soft-pill-btn">
+              <span>📤 Compartilhar direto pro WhatsApp</span>
+            </button>
+
+            <div class="result-bottom-links">
+              <button type="button" id="btn-back-to-edit" class="soft-pill-btn">
+                ✂️ Ajustar trecho
               </button>
-
-              <div class="wa-voice-body">
-                <div id="wa-waveform-bars" class="wa-waveform" aria-hidden="true"></div>
-                <div class="wa-voice-footer">
-                  <span id="wa-voice-timer" class="mono-tag">0:04</span>
-                  <span>Nota de voz Opus (.ogg) ✓✓</span>
-                </div>
-              </div>
-
-              <audio id="result-audio-player" preload="auto"></audio>
+              <button type="button" id="btn-new-video" class="soft-pill-btn">
+                ➕ Outro vídeo
+              </button>
             </div>
           </div>
-        </div>
-
-        <!-- Technical Compliance Metrics -->
-        <dl class="metrics-strip">
-          <div class="metric-cell">
-            <dt>Dimensão</dt>
-            <dd id="metric-dim" class="mono-tag">512×512</dd>
-          </div>
-          <div class="metric-cell">
-            <dt>Peso WebP</dt>
-            <dd id="metric-size" class="mono-tag">-- KB</dd>
-          </div>
-          <div class="metric-cell">
-            <dt>Áudio Opus</dt>
-            <dd id="metric-audio" class="mono-tag">-- KB</dd>
-          </div>
-          <div class="metric-cell">
-            <dt>Quadros</dt>
-            <dd id="metric-fps" class="mono-tag">15 fps</dd>
-          </div>
-        </dl>
-
-        <!-- Primary Mobile Share & Download Actions -->
-        <div class="share-actions-stack">
-          <button type="button" id="btn-native-share-combo" class="whatsapp-share-btn">
-            <svg aria-hidden="true" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-              <circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/>
-              <line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/>
-              <line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/>
-            </svg>
-            <span>Compartilhar Figurinha + Áudio</span>
-          </button>
-
-          <div class="share-split-grid">
-            <button type="button" id="btn-share-only-sticker" class="secondary-btn">
-              Enviar só Figurinha (.webp)
-            </button>
-            <button type="button" id="btn-share-only-audio" class="secondary-btn">
-              Enviar só Áudio (.ogg)
-            </button>
-          </div>
-
-          <div class="download-grid">
-            <a id="link-dl-webp" href="#" download class="dl-card-link">
-              <strong>Baixar Figurinha</strong>
-              <span class="mono-tag">.webp • 512×512</span>
-            </a>
-            <a id="link-dl-ogg" href="#" download class="dl-card-link">
-              <strong>Áudio WhatsApp</strong>
-              <span class="mono-tag">.ogg • Voz Opus</span>
-            </a>
-            <a id="link-dl-mp3" href="#" download class="dl-card-link">
-              <strong>Áudio Universal</strong>
-              <span class="mono-tag">.mp3 • Som limpo</span>
-            </a>
-            <a id="link-dl-mp4" href="#" download class="dl-card-link">
-              <strong>Vídeo c/ Som</strong>
-              <span class="mono-tag">.mp4 • Único arq.</span>
-            </a>
-          </div>
-
-          <button type="button" id="btn-view-pack-after" class="pack-outline-btn">
-            <span>Salva no seu pacote! Abrir Pacote (.wastickers / .zip)</span>
-          </button>
         </div>
       </section>
     </div>
   </main>
 
-  <footer class="app-footer">
-    <p>ZapSticker Som • Figurinhas oficiais 512×512 abaixo de 500 KB com áudio sincronizado para WhatsApp.</p>
-  </footer>
-
-  <!-- NATIVE MODAL DIALOG 1: STICKER PACK BUILDER (.wastickers & .zip) -->
+  <!-- NATIVE MODAL: PACK OF SOUND STICKERS (.wastickers / .zip with official 2026 sound_file .opus) -->
   <dialog id="pack-dialog" closedby="any" aria-labelledby="pack-dialog-title">
-    <div class="dialog-shell">
-      <div class="dialog-header">
-        <h1 id="pack-dialog-title">Meu Pacote de Figurinhas</h1>
+    <div class="dialog-box">
+      <div class="dialog-top">
+        <h1 id="pack-dialog-title">Meu Pack de Figurinhas</h1>
         <form method="dialog">
-          <button value="close" class="icon-close-btn" aria-label="Fechar janela do pacote">✕</button>
+          <button value="close" class="toast-close-btn" aria-label="Fechar janela">✕</button>
         </form>
       </div>
 
-      <p class="dialog-desc">
-        Todas as figurinhas que você processa entram aqui automaticamente (até 30 por pacote). Exporte em <strong>.wastickers</strong> para importar no WhatsApp ou baixe o <strong>Kit Completo .zip</strong> com todos os áudios.
+      <p class="dialog-sub">
+        Cada figurinha criada fica salva aqui na sessão com o arquivo <code>.webp</code> (512×512) + som oficial <code>.opus</code> vinculado no pacote.
       </p>
 
-      <div class="pack-meta-inputs">
-        <div class="control-group">
-          <label for="input-pack-name">Nome do pacote no WhatsApp</label>
-          <input type="text" id="input-pack-name" class="studio-input" value="Figurinhas com Áudio" maxlength="50">
-        </div>
-        <div class="control-group">
-          <label for="input-pack-author">Criado por</label>
-          <input type="text" id="input-pack-author" class="studio-input" value="ZapSticker Som" maxlength="40">
-        </div>
+      <div class="pack-name-row">
+        <label for="input-pack-name" class="visually-hidden">Nome do pacote</label>
+        <input type="text" id="input-pack-name" class="clean-input" value="Minhas Figurinhas com Som" maxlength="50">
       </div>
 
-      <div id="pack-empty-state" class="pack-empty">
-        Nenhuma figurinha criada ainda. Suba um vídeo e toque em <strong>Processar Figurinha + Áudio</strong>!
+      <div id="pack-empty-msg" class="pack-empty-msg">
+        Você ainda não criou nenhuma figurinha nesta sessão.
       </div>
 
-      <ul id="pack-items-list" class="pack-grid" role="list" hidden></ul>
+      <ul id="pack-list" class="pack-grid" role="list" hidden></ul>
 
-      <div class="dialog-actions">
-        <button type="button" id="btn-export-wastickers" class="primary-btn" disabled>
-          Exportar Pacote (.wastickers)
+      <div class="dialog-btn-stack">
+        <button type="button" id="btn-export-wastickers" class="green-pill-btn" disabled>
+          Baixar Pacote (.wastickers com som)
         </button>
-        <button type="button" id="btn-export-zip" class="secondary-btn" disabled>
-          Baixar Kit Figurinha + Áudios (.zip)
+        <button type="button" id="btn-export-zip" class="soft-pill-btn" disabled>
+          Baixar Tudo em .ZIP
         </button>
       </div>
-    </div>
-  </dialog>
-
-  <!-- NATIVE MODAL DIALOG 2: HOW TO SEND STICKER + AUDIO ON WHATSAPP -->
-  <dialog id="guide-dialog" closedby="any" aria-labelledby="guide-dialog-title">
-    <div class="dialog-shell">
-      <div class="dialog-header">
-        <h1 id="guide-dialog-title">Como mandar Figurinha com Áudio no WhatsApp</h1>
-        <form method="dialog">
-          <button value="close" class="icon-close-btn" aria-label="Fechar guia">✕</button>
-        </form>
-      </div>
-
-      <ol class="guide-steps">
-        <li>
-          <strong>Por que são 2 arquivos sincronizados?</strong>
-          <p>O padrão oficial de figurinhas animadas do WhatsApp (<code>.webp</code> 512×512 até 500 KB) não aceita faixa de som dentro da própria imagem. O famoso combo brasileiro de figurinha com áudio funciona enviando a figurinha animada + a nota de voz sincronizada!</p>
-        </li>
-        <li>
-          <strong>No celular (Android / iPhone)</strong>
-          <p>Toque em <strong>Compartilhar Figurinha + Áudio</strong> (ou exporte o arquivo <code>.wastickers</code> para o app gratuito <em>Sticker Maker</em> para salvar na sua aba de figurinhas do WhatsApp) e envie o áudio <code>.ogg</code> logo em seguida.</p>
-        </li>
-        <li>
-          <strong>No WhatsApp Web (Computador)</strong>
-          <p>Baixe a figurinha <code>.webp</code> e arraste para a conversa usando a opção <em>Nova Figurinha</em>, ou envie o <strong>Vídeo c/ Som (.mp4)</strong> se quiser mandar imagem e som juntos em um único arquivo.</p>
-        </li>
-      </ol>
-
-      <form method="dialog" class="dialog-footer-form">
-        <button value="ok" class="primary-btn" autofocus>Entendi, vamos criar!</button>
-      </form>
     </div>
   </dialog>
 

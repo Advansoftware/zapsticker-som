@@ -16,6 +16,7 @@ tmp/
 uploads/
 upload/
 photo-*
+Advansoftware/
 .android/
 .gradle/
 .npm/

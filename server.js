@@ -21,7 +21,6 @@ const app = express();
 const PORT = Number(process.env.PORT) || 8080;
 const HOST = process.env.K_SERVICE ? '0.0.0.0' : '127.0.0.1';
 
-// Working directories inside OS tmpdir (compatible with local Linux & Cloud Run)
 const WORK_ROOT = path.join(os.tmpdir(), 'zapsticker-studio');
 const UPLOADS_DIR = path.join(WORK_ROOT, 'uploads');
 const OUTPUTS_DIR = path.join(WORK_ROOT, 'outputs');
@@ -29,20 +28,18 @@ const OUTPUTS_DIR = path.join(WORK_ROOT, 'outputs');
 fs.mkdirSync(UPLOADS_DIR, { recursive: true });
 fs.mkdirSync(OUTPUTS_DIR, { recursive: true });
 
-// In-memory registries for active session media (cleaned up periodically)
 const mediaRegistry = new Map();
 const stickerRegistry = new Map();
 
-// WhatsApp official animated sticker constraints
+// Official WhatsApp Animated & Sound Sticker limits (2026 spec)
 const WHATSAPP_SIZE_PX = 512;
-const WHATSAPP_MAX_BYTES = 488 * 1024; // Strictly under both 500,000 decimal bytes and 500 KiB
-const WHATSAPP_MAX_DURATION_SEC = 9.5;
-const WHATSAPP_MIN_DURATION_SEC = 0.4;
+const WHATSAPP_MAX_WEBP_BYTES = 488 * 1024; // <= 500 KB
+const WHATSAPP_MAX_DURATION_SEC = 10.0;
+const WHATSAPP_MIN_DURATION_SEC = 0.5;
 
 app.use(express.json({ limit: '2mb' }));
 app.use(express.static(path.join(__dirname, 'public')));
 
-// Multer storage for video and optional custom voice/audio uploads
 const storage = multer.diskStorage({
   destination: (_req, _file, cb) => cb(null, UPLOADS_DIR),
   filename: (_req, file, cb) => {
@@ -56,7 +53,7 @@ const storage = multer.diskStorage({
 const upload = multer({
   storage,
   limits: {
-    fileSize: 85 * 1024 * 1024 // 85 MB max upload
+    fileSize: 85 * 1024 * 1024
   }
 });
 
@@ -90,13 +87,7 @@ async function probeMedia(filePath) {
   try {
     const { stdout } = await execFileAsync(
       ffprobePath,
-      [
-        '-v', 'error',
-        '-print_format', 'json',
-        '-show_format',
-        '-show_streams',
-        filePath
-      ],
+      ['-v', 'error', '-print_format', 'json', '-show_format', '-show_streams', filePath],
       { timeout: 20000 }
     );
     const data = JSON.parse(stdout);
@@ -107,7 +98,6 @@ async function probeMedia(filePath) {
     let width = videoStream ? Number(videoStream.width) || 512 : 0;
     let height = videoStream ? Number(videoStream.height) || 512 : 0;
 
-    // Account for portrait phone rotation tags (90 or 270 deg)
     let rotation = 0;
     if (videoStream && videoStream.tags && videoStream.tags.rotate) {
       rotation = Math.abs(Number(videoStream.tags.rotate)) % 360;
@@ -158,31 +148,24 @@ function wrapLines(text, maxCharsPerLine) {
   return lines;
 }
 
-/**
- * Generates:
- * 1) maskPath: 512x512 grayscale PNG alpha mask for sticker cutout shapes
- * 2) overlayPath: 512x512 RGBA PNG containing sticker border + crisp meme captions
- */
 async function buildStickerGraphics({
   outDir,
   shape = 'rounded',
   topText = '',
   bottomText = '',
-  textStyle = 'meme',
-  textSize = 'md'
+  textStyle = 'meme'
 }) {
   const size = WHATSAPP_SIZE_PX;
   let maskShapeSvg = `<rect x="0" y="0" width="${size}" height="${size}" fill="#ffffff"/>`;
   let borderShapeSvg = '';
 
   if (shape === 'rounded') {
-    maskShapeSvg = `<rect x="0" y="0" width="${size}" height="${size}" rx="84" ry="84" fill="#ffffff"/>`;
+    maskShapeSvg = `<rect x="0" y="0" width="${size}" height="${size}" rx="72" ry="72" fill="#ffffff"/>`;
+  } else if (shape === 'border') {
+    maskShapeSvg = `<rect x="10" y="10" width="492" height="492" rx="76" ry="76" fill="#ffffff"/>`;
+    borderShapeSvg = `<rect x="18" y="18" width="476" height="476" rx="70" ry="70" fill="none" stroke="#ffffff" stroke-width="16"/>`;
   } else if (shape === 'circle') {
     maskShapeSvg = `<circle cx="256" cy="256" r="248" fill="#ffffff"/>`;
-    borderShapeSvg = `<circle cx="256" cy="256" r="242" fill="none" stroke="#ffffff" stroke-width="12" stroke-opacity="0.96"/>`;
-  } else if (shape === 'border') {
-    maskShapeSvg = `<rect x="10" y="10" width="492" height="492" rx="78" ry="78" fill="#ffffff"/>`;
-    borderShapeSvg = `<rect x="18" y="18" width="476" height="476" rx="72" ry="72" fill="none" stroke="#ffffff" stroke-width="16"/>`;
   }
 
   const maskSvg = `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 ${size} ${size}">
@@ -190,10 +173,9 @@ async function buildStickerGraphics({
     ${maskShapeSvg}
   </svg>`;
 
-  const fontSizeMap = { sm: 34, md: 44, lg: 54 };
-  const fontSize = fontSizeMap[textSize] || 44;
-  const maxChars = textSize === 'lg' ? 15 : textSize === 'sm' ? 24 : 19;
-  const lineHeight = Math.round(fontSize * 1.18);
+  const fontSize = 44;
+  const maxChars = 19;
+  const lineHeight = 52;
 
   const renderCaptionBlock = (rawText, verticalPos) => {
     const clean = String(rawText || '').trim().slice(0, 70);
@@ -218,13 +200,6 @@ async function buildStickerGraphics({
       const rectY = Math.round(startY - fontSize + 4 - padY);
       const rectH = Math.round(blockHeight + padY * 2 - 4);
       bgRect = `<rect x="${rectX}" y="${rectY}" width="${approxWidth}" height="${rectH}" rx="18" ry="18" fill="#facc15" stroke="#111827" stroke-width="4"/>`;
-    } else if (textStyle === 'clean') {
-      const longest = Math.max(...lines.map((l) => l.length));
-      const approxWidth = Math.min(476, Math.max(140, Math.round(longest * fontSize * 0.56) + padX * 2));
-      const rectX = Math.round((size - approxWidth) / 2);
-      const rectY = Math.round(startY - fontSize + 4 - padY);
-      const rectH = Math.round(blockHeight + padY * 2 - 4);
-      bgRect = `<rect x="${rectX}" y="${rectY}" width="${approxWidth}" height="${rectH}" rx="18" ry="18" fill="#090d11" fill-opacity="0.76"/>`;
     }
 
     const tspans = lines
@@ -234,11 +209,7 @@ async function buildStickerGraphics({
         if (textStyle === 'pill') {
           return `<text x="256" y="${y}" text-anchor="middle" font-family="DejaVu Sans, Liberation Sans, Arial, sans-serif" font-size="${fontSize}" font-weight="800" fill="#0b141a">${escaped}</text>`;
         }
-        if (textStyle === 'clean') {
-          return `<text x="256" y="${y}" text-anchor="middle" font-family="DejaVu Sans, Liberation Sans, Arial, sans-serif" font-size="${fontSize}" font-weight="700" fill="#ffffff">${escaped}</text>`;
-        }
-        // Classic bold meme outline: thick dark stroke behind crisp white fill
-        return `<text x="256" y="${y}" text-anchor="middle" font-family="DejaVu Sans, Liberation Sans, Impact, Arial Black, sans-serif" font-size="${fontSize}" font-weight="900" stroke="#000000" stroke-width="${Math.max(7, Math.round(fontSize * 0.2))}" stroke-linejoin="round" paint-order="stroke fill" fill="#ffffff">${escaped}</text>`;
+        return `<text x="256" y="${y}" text-anchor="middle" font-family="DejaVu Sans, Liberation Sans, Impact, Arial Black, sans-serif" font-size="${fontSize}" font-weight="900" stroke="#000000" stroke-width="9" stroke-linejoin="round" paint-order="stroke fill" fill="#ffffff">${escaped}</text>`;
       })
       .join('\n');
 
@@ -262,72 +233,35 @@ async function buildStickerGraphics({
   return { maskPath, overlayPath };
 }
 
-/**
- * Builds the FFmpeg video filter chain producing an exact 512x512 stream
- * matching the client editor's crop/zoom/pan, speed, boomerang, text overlay, and alpha cutout.
- */
-function buildVideoFilterComplex({
+function buildWebpFilterComplex({
   fitMode,
   zoom,
   panX,
   panY,
   speed,
-  boomerang,
   fps,
   applyAlphaMask
 }) {
   const scaledPx = Math.max(512, Math.round((512 * zoom) / 2) * 2);
+  const ptsFactor = (1 / speed).toFixed(4);
   const stages = [];
 
-  // 1. Speed & frame rate normalization on [0:v]
-  const ptsFactor = (1 / speed).toFixed(4);
-  let framingFilter = '';
-
-  if (fitMode === 'contain-transparent') {
-    framingFilter = [
-      `setpts=${ptsFactor}*PTS`,
-      `fps=${fps}`,
-      `scale=512:512:force_original_aspect_ratio=decrease:flags=lanczos`,
-      `format=rgba`,
-      `pad=512:512:(ow-iw)/2:(oh-ih)/2:color=0x00000000`
-    ].join(',');
-    stages.push(`[0:v]${framingFilter}[vframed]`);
-  } else if (fitMode === 'contain-blur') {
+  if (fitMode === 'contain') {
+    // "Mostrar inteira": full uncropped video inside 512x512 with transparent RGBA background
     stages.push(
-      `[0:v]setpts=${ptsFactor}*PTS,fps=${fps},split=2[vbg_in][vfg_in]`,
-      `[vbg_in]scale=512:512:force_original_aspect_ratio=increase:flags=bilinear,crop=512:512,boxblur=16:2,eq=brightness=-0.10[vbg]`,
-      `[vfg_in]scale=512:512:force_original_aspect_ratio=decrease:flags=lanczos[vfg]`,
-      `[vbg][vfg]overlay=(W-w)/2:(H-h)/2,format=rgba[vframed]`
+      `[0:v]setpts=${ptsFactor}*PTS,fps=${fps},scale=512:512:force_original_aspect_ratio=decrease:flags=lanczos,format=rgba,pad=512:512:(ow-iw)/2:(oh-ih)/2:color=0x00000000[vframed]`
     );
   } else {
-    // Default 'cover': zoom & pan inside 512x512 square
+    // "Cortar no quadrado": 1:1 square crop with finger drag & pinch zoom
     const cropX = `((iw-512)/2)+(${panX.toFixed(3)}*((iw-512)/2))`;
     const cropY = `((ih-512)/2)+(${panY.toFixed(3)}*((ih-512)/2))`;
-    framingFilter = [
-      `setpts=${ptsFactor}*PTS`,
-      `fps=${fps}`,
-      `scale='if(gt(iw,ih),-2,${scaledPx})':'if(gt(iw,ih),${scaledPx},-2)':flags=lanczos`,
-      `crop=512:512:'${cropX}':'${cropY}'`,
-      `format=rgba`
-    ].join(',');
-    stages.push(`[0:v]${framingFilter}[vframed]`);
-  }
-
-  // 2. Optional Boomerang loop
-  let afterTimeLabel = 'vframed';
-  if (boomerang) {
     stages.push(
-      `[vframed]split=2[vfwd][vrev_in]`,
-      `[vrev_in]reverse[vrev]`,
-      `[vfwd][vrev]concat=n=2:v=1:a=0[vboom]`
+      `[0:v]setpts=${ptsFactor}*PTS,fps=${fps},scale='if(gt(iw,ih),-2,${scaledPx})':'if(gt(iw,ih),${scaledPx},-2)':flags=lanczos,crop=512:512:'${cropX}':'${cropY}',format=rgba[vframed]`
     );
-    afterTimeLabel = 'vboom';
   }
 
-  // 3. Composite 512x512 overlay (captions + border) from input [1:v]
-  stages.push(`[${afterTimeLabel}][1:v]overlay=0:0:format=auto[vover]`);
+  stages.push(`[vframed][1:v]overlay=0:0:format=auto[vover]`);
 
-  // 4. Optional shape cutout alpha mask from input [2:v]
   if (applyAlphaMask) {
     stages.push(
       `[2:v]format=gray[vmask]`,
@@ -341,98 +275,76 @@ function buildVideoFilterComplex({
   return stages.join(';');
 }
 
-function buildAudioFilterChain({ speed, volume, voiceEffect, fadeAudio, effectiveDuration }) {
+function buildMp4FilterComplex({ fitMode, zoom, panX, panY, speed, fps }) {
+  const scaledPx = Math.max(512, Math.round((512 * zoom) / 2) * 2);
+  const ptsFactor = (1 / speed).toFixed(4);
+  const stages = [];
+
+  if (fitMode === 'contain') {
+    // For WhatsApp's built-in "Criar figurinha" video importer:
+    // keep clean 512x512 square canvas so WhatsApp imports the whole frame cleanly
+    stages.push(
+      `[0:v]setpts=${ptsFactor}*PTS,fps=${fps},scale=512:512:force_original_aspect_ratio=decrease:flags=lanczos,pad=512:512:(ow-iw)/2:(oh-ih)/2:color=0x000000[vframed]`,
+      `[vframed][1:v]overlay=0:0,format=yuv420p[vout]`
+    );
+  } else {
+    const cropX = `((iw-512)/2)+(${panX.toFixed(3)}*((iw-512)/2))`;
+    const cropY = `((ih-512)/2)+(${panY.toFixed(3)}*((ih-512)/2))`;
+    stages.push(
+      `[0:v]setpts=${ptsFactor}*PTS,fps=${fps},scale='if(gt(iw,ih),-2,${scaledPx})':'if(gt(iw,ih),${scaledPx},-2)':flags=lanczos,crop=512:512:'${cropX}':'${cropY}'[vframed]`,
+      `[vframed][1:v]overlay=0:0,format=yuv420p[vout]`
+    );
+  }
+
+  return stages.join(';');
+}
+
+/**
+ * Builds audio filter chain compliant with Meta's 2026 WhatsApp Sticker Sounds spec:
+ * - normalized mono loudness
+ * - ends with aresample=48000:async=1:first_pts=0 so .opus has zero Ogg granule timestamp gaps
+ */
+function buildAudioFilterChain({ speed, volume, voiceEffect, effectiveDuration }) {
   const filters = [];
 
-  // Speed adjustment (atempo supports 0.5 to 2.0)
   if (Math.abs(speed - 1) > 0.01) {
     filters.push(`atempo=${clamp(speed, 0.5, 2.0, 1).toFixed(3)}`);
   }
 
-  // Voice / Meme effects
   if (voiceEffect === 'chipmunk') {
     filters.push('asetrate=48000*1.34,aresample=48000,atempo=0.7463');
   } else if (voiceEffect === 'deep') {
     filters.push('asetrate=48000*0.74,aresample=48000,atempo=1.3514');
   } else if (voiceEffect === 'bassmeme') {
-    filters.push('bass=g=15:f=115:w=0.6,volume=3.2,alimiter=limit=0.92');
-  } else if (voiceEffect === 'radio') {
-    filters.push('highpass=f=380,lowpass=f=3100,acompressor=threshold=-20dB:ratio=4:makeup=4dB');
+    filters.push('bass=g=14:f=115:w=0.6,volume=2.8,alimiter=limit=0.92');
   } else {
-    filters.push('highpass=f=65,acompressor=threshold=-16dB:ratio=2.2:makeup=1.8dB');
+    filters.push('highpass=f=65,acompressor=threshold=-16dB:ratio=2.2:makeup=2dB');
   }
 
   if (Math.abs(volume - 1) > 0.01) {
     filters.push(`volume=${volume.toFixed(2)}`);
   }
 
-  if (fadeAudio && effectiveDuration > 0.6) {
-    const fadeDur = Math.min(0.18, effectiveDuration * 0.15).toFixed(2);
+  if (effectiveDuration > 0.6) {
+    const fadeDur = Math.min(0.12, effectiveDuration * 0.12).toFixed(2);
     const fadeOutStart = Math.max(0, effectiveDuration - Number(fadeDur)).toFixed(2);
     filters.push(`afade=t=in:st=0:d=${fadeDur}`);
     filters.push(`afade=t=out:st=${fadeOutStart}:d=${fadeDur}`);
   }
 
+  // Mandatory per WhatsApp Sticker Sounds spec to prevent Ogg granule position gaps
+  filters.push('aresample=48000:async=1:first_pts=0');
   return filters.join(',');
-}
-
-/**
- * Computes a 36-bar normalized waveform array [0.12 .. 1.0] from an audio file
- * so the WhatsApp voice-note UI shows the authentic waveform of the sticker's audio.
- */
-async function extractWaveformPeaks(audioPath, barCount = 36) {
-  try {
-    const { stdout } = await execFileAsync(
-      ffmpegPath,
-      [
-        '-v', 'error',
-        '-i', audioPath,
-        '-ac', '1',
-        '-ar', '4000',
-        '-f', 's16le',
-        'pipe:1'
-      ],
-      { encoding: 'buffer', maxBuffer: 8 * 1024 * 1024, timeout: 15000 }
-    );
-
-    const sampleCount = Math.floor(stdout.length / 2);
-    if (sampleCount < barCount) {
-      return Array.from({ length: barCount }, (_, i) => Number((0.25 + 0.5 * Math.abs(Math.sin(i * 0.5))).toFixed(2)));
-    }
-
-    const bucketSize = Math.floor(sampleCount / barCount);
-    const rawPeaks = [];
-    let maxPeak = 1;
-
-    for (let b = 0; b < barCount; b++) {
-      let sumSq = 0;
-      const start = b * bucketSize;
-      const end = Math.min(sampleCount, start + bucketSize);
-      for (let i = start; i < end; i++) {
-        const sample = stdout.readInt16LE(i * 2);
-        sumSq += sample * sample;
-      }
-      const rms = Math.sqrt(sumSq / Math.max(1, end - start));
-      rawPeaks.push(rms);
-      if (rms > maxPeak) maxPeak = rms;
-    }
-
-    return rawPeaks.map((v) => Number(Math.max(0.14, Math.min(1, v / maxPeak)).toFixed(2)));
-  } catch (_err) {
-    return Array.from({ length: barCount }, (_, i) => Number((0.22 + 0.55 * Math.abs(Math.sin(i * 0.65))).toFixed(2)));
-  }
 }
 
 app.get('/favicon.ico', (_req, res) => {
   res.status(204).end();
 });
 
-// Health endpoint
 app.get('/api/health', (_req, res) => {
   res.json({ ok: true, studioReady: true });
 });
 
-// Serve uploaded & generated media files with optional download attachment
 app.get('/api/media/:bucket/:jobId/:filename', async (req, res) => {
   const { bucket, jobId, filename } = req.params;
   if (!/^[a-z0-9-]+$/i.test(jobId) || !/^[a-z0-9._-]+$/i.test(filename)) {
@@ -455,14 +367,13 @@ app.get('/api/media/:bucket/:jobId/:filename', async (req, res) => {
   const ext = path.extname(filename).toLowerCase();
   const mimeMap = {
     '.webp': 'image/webp',
-    '.ogg': 'audio/ogg',
     '.opus': 'audio/ogg',
+    '.ogg': 'audio/ogg',
     '.mp3': 'audio/mpeg',
     '.mp4': 'video/mp4',
     '.webm': 'video/webm',
     '.mov': 'video/quicktime',
     '.png': 'image/png',
-    '.wav': 'audio/wav',
     '.m4a': 'audio/mp4'
   };
 
@@ -477,7 +388,6 @@ app.get('/api/media/:bucket/:jobId/:filename', async (req, res) => {
   return res.sendFile(targetPath);
 });
 
-// Generate an instant sample video with upbeat synthesized audio for 1-tap mobile testing
 app.post('/api/demo-video', async (_req, res) => {
   try {
     const demoFilename = 'demo-sample-clip.mp4';
@@ -489,13 +399,13 @@ app.post('/api/demo-video', async (_req, res) => {
         [
           '-y',
           '-f', 'lavfi',
-          '-i', 'testsrc2=size=720x1280:rate=24:duration=4.2',
+          '-i', 'testsrc2=size=720x1280:rate=24:duration=6.0',
           '-f', 'lavfi',
-          '-i', 'sine=frequency=440:sample_rate=44100:duration=4.2',
+          '-i', 'sine=frequency=440:sample_rate=44100:duration=6.0',
           '-f', 'lavfi',
-          '-i', 'sine=frequency=660:sample_rate=44100:duration=4.2',
+          '-i', 'sine=frequency=660:sample_rate=44100:duration=6.0',
           '-filter_complex',
-          "[1:a][2:a]amix=inputs=2:duration=first,tremolo=f=6:d=0.65,afade=t=in:st=0:d=0.15,afade=t=out:st=3.9:d=0.3,volume=0.5[aout]",
+          '[1:a][2:a]amix=inputs=2:duration=first,tremolo=f=6:d=0.65,afade=t=in:st=0:d=0.15,afade=t=out:st=5.6:d=0.35,volume=0.5[aout]',
           '-map', '0:v',
           '-map', '[aout]',
           '-c:v', 'libx264',
@@ -516,7 +426,7 @@ app.post('/api/demo-video', async (_req, res) => {
       mediaId,
       filePath: demoPath,
       filename: demoFilename,
-      originalName: 'video-exemplo-vertical.mp4',
+      originalName: 'video-exemplo.mp4',
       createdAt: Date.now(),
       ...info
     };
@@ -537,7 +447,6 @@ app.post('/api/demo-video', async (_req, res) => {
   }
 });
 
-// Upload user video or optional custom voice recording / audio track
 app.post('/api/upload', upload.single('media'), async (req, res) => {
   if (!req.file) {
     return res.status(400).json({ error: 'Envie um arquivo de vídeo ou áudio.' });
@@ -585,166 +494,17 @@ app.post('/api/upload', upload.single('media'), async (req, res) => {
   }
 });
 
-// List video files attached via the chat '+' button (/home/antigravity/upload)
-const CHAT_UPLOAD_ROOT = '/home/antigravity/upload';
-const VIDEO_EXT_RE = /\.(mp4|mov|webm|mkv|avi|3gp|m4v|mpeg|mpg)$/i;
-
-async function scanChatUploadVideos() {
-  if (!fs.existsSync(CHAT_UPLOAD_ROOT)) return [];
-  const results = [];
-  const entries = await fsp.readdir(CHAT_UPLOAD_ROOT, { withFileTypes: true }).catch(() => []);
-  for (const entry of entries) {
-    const full = path.join(CHAT_UPLOAD_ROOT, entry.name);
-    if (entry.isFile() && VIDEO_EXT_RE.test(entry.name)) {
-      const st = await fsp.stat(full).catch(() => null);
-      if (st) results.push({ relPath: entry.name, name: entry.name, mtimeMs: st.mtimeMs, size: st.size });
-    } else if (entry.isDirectory()) {
-      const subEntries = await fsp.readdir(full, { withFileTypes: true }).catch(() => []);
-      for (const sub of subEntries) {
-        if (sub.isFile() && VIDEO_EXT_RE.test(sub.name)) {
-          const subFull = path.join(full, sub.name);
-          const st = await fsp.stat(subFull).catch(() => null);
-          if (st) {
-            results.push({
-              relPath: `${entry.name}/${sub.name}`,
-              name: sub.name,
-              mtimeMs: st.mtimeMs,
-              size: st.size
-            });
-          }
-        }
-      }
-    }
-  }
-  results.sort((a, b) => b.mtimeMs - a.mtimeMs);
-  return results.slice(0, 10);
-}
-
-app.get('/api/chat-uploads', async (_req, res) => {
-  const videos = await scanChatUploadVideos();
-  res.json({ videos });
-});
-
-app.post('/api/import-chat-upload', async (req, res) => {
-  try {
-    const relPath = String((req.body && req.body.relPath) || '');
-    const normalized = path.normalize(relPath).replace(/^(\.\.(\/|\\|$))+/, '');
-    const sourcePath = path.resolve(CHAT_UPLOAD_ROOT, normalized);
-    if (!sourcePath.startsWith(CHAT_UPLOAD_ROOT + path.sep) || !fs.existsSync(sourcePath)) {
-      return res.status(404).json({ error: 'Arquivo anexado não encontrado.' });
-    }
-
-    const ext = path.extname(sourcePath).toLowerCase() || '.mp4';
-    const mediaId = crypto.randomUUID();
-    const destFilename = `${mediaId}${ext}`;
-    const destPath = path.join(UPLOADS_DIR, destFilename);
-    await fsp.copyFile(sourcePath, destPath);
-
-    const info = await probeMedia(destPath);
-    if (!info.hasVideo) {
-      await fsp.unlink(destPath).catch(() => {});
-      return res.status(400).json({ error: 'O arquivo selecionado não é um vídeo válido.' });
-    }
-
-    const record = {
-      mediaId,
-      kind: 'video',
-      filePath: destPath,
-      filename: destFilename,
-      originalName: path.basename(sourcePath),
-      createdAt: Date.now(),
-      ...info
-    };
-    mediaRegistry.set(mediaId, record);
-
-    return res.json({
-      mediaId,
-      kind: 'video',
-      mediaUrl: `/api/media/uploads/${mediaId}/${destFilename}`,
-      originalName: record.originalName,
-      duration: record.duration,
-      width: record.width,
-      height: record.height,
-      hasAudio: record.hasAudio,
-      hasVideo: record.hasVideo
-    });
-  } catch (err) {
-    return res.status(400).json({ error: err.message });
-  }
-});
-
-// Import video from a direct http/https URL
-app.post('/api/import-url', async (req, res) => {
-  try {
-    const rawUrl = String((req.body && req.body.url) || '').trim();
-    let parsed;
-    try {
-      parsed = new URL(rawUrl);
-    } catch (_e) {
-      return res.status(400).json({ error: 'Informe um link HTTP/HTTPS válido.' });
-    }
-    if (!['http:', 'https:'].includes(parsed.protocol)) {
-      return res.status(400).json({ error: 'Apenas links HTTP ou HTTPS são permitidos.' });
-    }
-
-    const resp = await fetch(parsed.toString(), { redirect: 'follow' });
-    if (!resp.ok) {
-      return res.status(400).json({ error: `Não foi possível baixar o vídeo (${resp.status}).` });
-    }
-    const buf = Buffer.from(await resp.arrayBuffer());
-    if (buf.length > 85 * 1024 * 1024) {
-      return res.status(400).json({ error: 'O vídeo excede o limite de 85 MB.' });
-    }
-
-    const urlExt = path.extname(parsed.pathname).toLowerCase();
-    const safeExt = /^[.][a-z0-9]{2,5}$/.test(urlExt) ? urlExt : '.mp4';
-    const mediaId = crypto.randomUUID();
-    const destFilename = `${mediaId}${safeExt}`;
-    const destPath = path.join(UPLOADS_DIR, destFilename);
-    await fsp.writeFile(destPath, buf);
-
-    const info = await probeMedia(destPath);
-    if (!info.hasVideo) {
-      await fsp.unlink(destPath).catch(() => {});
-      return res.status(400).json({ error: 'O link informado não aponta para um arquivo de vídeo direto (.mp4/.webm).' });
-    }
-
-    const record = {
-      mediaId,
-      kind: 'video',
-      filePath: destPath,
-      filename: destFilename,
-      originalName: path.basename(parsed.pathname) || 'video-link.mp4',
-      createdAt: Date.now(),
-      ...info
-    };
-    mediaRegistry.set(mediaId, record);
-
-    return res.json({
-      mediaId,
-      kind: 'video',
-      mediaUrl: `/api/media/uploads/${mediaId}/${destFilename}`,
-      originalName: record.originalName,
-      duration: record.duration,
-      width: record.width,
-      height: record.height,
-      hasAudio: record.hasAudio,
-      hasVideo: record.hasVideo
-    });
-  } catch (err) {
-    return res.status(400).json({ error: `Falha ao importar link: ${err.message}` });
-  }
-});
-
-// Main WhatsApp Sticker (512x512 <500KB Animated WebP) + Synced Audio (.ogg Opus + .mp3 + .mp4) processor
+// Process video into a unified WhatsApp Sound Sticker:
+// 1) figurinha-com-som.mp4 (512x512 H.264 + AAC -use_editlist 0 <= 10s, ready for WhatsApp Create -> Original sound & clean single-file Web Share)
+// 2) sticker.webp (512x512 <= 500KB) + sound.opus (<= 100KB gapless RFC 7845 Opus) for WASticker 2026 Sound Packs
 app.post('/api/process', async (req, res) => {
   try {
     const {
       videoId,
       customAudioId = null,
       startTime = 0,
-      duration = 4,
-      fitMode = 'cover',
+      duration = 5,
+      fitMode = 'cover', // 'cover' ("Cortar no quadrado") or 'contain' ("Mostrar inteira")
       zoom = 1,
       panX = 0,
       panY = 0,
@@ -752,19 +512,16 @@ app.post('/api/process', async (req, res) => {
       topText = '',
       bottomText = '',
       textStyle = 'meme',
-      textSize = 'md',
       speed = 1,
-      boomerang = false,
       audioEnabled = true,
       volume = 1,
       voiceEffect = 'normal',
-      fadeAudio = true,
       stickerTitle = 'Figurinha'
     } = req.body || {};
 
     const sourceVideo = mediaRegistry.get(videoId);
     if (!sourceVideo || !fs.existsSync(sourceVideo.filePath)) {
-      return res.status(404).json({ error: 'Vídeo original não encontrado. Envie o vídeo novamente.' });
+      return res.status(404).json({ error: 'Vídeo original não encontrado. Escolha o vídeo novamente.' });
     }
 
     const customAudio =
@@ -774,28 +531,21 @@ app.post('/api/process', async (req, res) => {
     const maxRemaining = Math.max(WHATSAPP_MIN_DURATION_SEC, sourceVideo.duration - safeStart);
     const safeSpeed = clamp(speed, 0.75, 2.0, 1.0);
 
-    // Ensure final sticker duration never exceeds WhatsApp's 10s animated WebP limit
-    let safeClipDuration = clamp(duration, WHATSAPP_MIN_DURATION_SEC, Math.min(maxRemaining, 12), 4.0);
-    const useBoomerang = Boolean(boomerang);
-    const timeMultiplier = (useBoomerang ? 2 : 1) / safeSpeed;
-    if (safeClipDuration * timeMultiplier > WHATSAPP_MAX_DURATION_SEC) {
-      safeClipDuration = Number((WHATSAPP_MAX_DURATION_SEC / timeMultiplier).toFixed(2));
+    // Clamp source duration so final output after speed adjustment is <= 10.0s (WhatsApp Sound Sticker limit)
+    let safeClipDuration = clamp(duration, WHATSAPP_MIN_DURATION_SEC, Math.min(maxRemaining, 15), 5.0);
+    if (safeClipDuration / safeSpeed > WHATSAPP_MAX_DURATION_SEC) {
+      safeClipDuration = Number((WHATSAPP_MAX_DURATION_SEC * safeSpeed).toFixed(2));
     }
-    const finalStickerDuration = Number(Math.max(0.4, safeClipDuration * timeMultiplier).toFixed(2));
+    const finalStickerDuration = Number(Math.max(0.5, safeClipDuration / safeSpeed).toFixed(2));
 
-    const safeZoom = clamp(zoom, 1.0, 2.6, 1.0);
+    const safeZoom = clamp(zoom, 1.0, 3.0, 1.0);
     const safePanX = clamp(panX, -1.0, 1.0, 0);
     const safePanY = clamp(panY, -1.0, 1.0, 0);
     const safeVolume = clamp(volume, 0.1, 2.2, 1.0);
-    const validFit = ['cover', 'contain-transparent', 'contain-blur'].includes(fitMode)
-      ? fitMode
-      : 'cover';
-    const validShape = ['rounded', 'square', 'circle', 'border'].includes(shape)
-      ? shape
-      : 'rounded';
-    const validTextStyle = ['meme', 'pill', 'clean'].includes(textStyle) ? textStyle : 'meme';
-    const validTextSize = ['sm', 'md', 'lg'].includes(textSize) ? textSize : 'md';
-    const validVoice = ['normal', 'chipmunk', 'deep', 'bassmeme', 'radio'].includes(voiceEffect)
+    const validFit = fitMode === 'contain' || fitMode === 'contain-transparent' ? 'contain' : 'cover';
+    const validShape = ['rounded', 'square', 'circle', 'border'].includes(shape) ? shape : 'rounded';
+    const validTextStyle = ['meme', 'pill'].includes(textStyle) ? textStyle : 'meme';
+    const validVoice = ['normal', 'chipmunk', 'deep', 'bassmeme'].includes(voiceEffect)
       ? voiceEffect
       : 'normal';
 
@@ -803,21 +553,19 @@ app.post('/api/process', async (req, res) => {
     const jobDir = path.join(OUTPUTS_DIR, jobId);
     await fsp.mkdir(jobDir, { recursive: true });
 
-    // 1. Build 512x512 shape alpha mask & crisp caption/border overlay PNGs
     const { maskPath, overlayPath } = await buildStickerGraphics({
       outDir: jobDir,
-      shape: validShape,
+      shape: validFit === 'contain' ? 'square' : validShape,
       topText,
       bottomText,
-      textStyle: validTextStyle,
-      textSize: validTextSize
+      textStyle: validTextStyle
     });
 
-    const applyAlphaMask = validShape !== 'square';
-    const webpFilename = 'sticker.webp';
+    const applyAlphaMask = validFit !== 'contain' && validShape !== 'square';
+    const webpFilename = 'figurinha.webp';
     const webpPath = path.join(jobDir, webpFilename);
 
-    // 2. Multi-pass WhatsApp Animated WebP encoder (< 488 KiB & exact 512x512 guaranteed)
+    // 1. Multi-pass 512x512 Animated WebP (< 500 KB guaranteed)
     const encodingProfiles = [
       { fps: 15, quality: 72, compression: 4 },
       { fps: 12, quality: 54, compression: 5 },
@@ -828,19 +576,15 @@ app.post('/api/process', async (req, res) => {
 
     let chosenProfile = encodingProfiles[0];
     let webpBytes = 0;
-    let passesUsed = 0;
 
     for (const profile of encodingProfiles) {
-      passesUsed += 1;
       chosenProfile = profile;
-
-      const filterComplex = buildVideoFilterComplex({
+      const filterComplex = buildWebpFilterComplex({
         fitMode: validFit,
         zoom: safeZoom,
         panX: safePanX,
         panY: safePanY,
         speed: safeSpeed,
-        boomerang: useBoomerang,
         fps: profile.fps,
         applyAlphaMask
       });
@@ -852,9 +596,7 @@ app.post('/api/process', async (req, res) => {
         '-i', sourceVideo.filePath,
         '-i', overlayPath
       ];
-      if (applyAlphaMask) {
-        args.push('-i', maskPath);
-      }
+      if (applyAlphaMask) args.push('-i', maskPath);
 
       args.push(
         '-filter_complex', filterComplex,
@@ -864,22 +606,17 @@ app.post('/api/process', async (req, res) => {
         '-compression_level', String(profile.compression),
         '-q:v', String(profile.quality),
         '-loop', '0',
-        '-preset', 'default',
         '-an',
         '-vsync', '0',
         webpPath
       );
 
       await execFileAsync(ffmpegPath, args, { timeout: 60000 });
-      const stat = await fsp.stat(webpPath);
-      webpBytes = stat.size;
-
-      if (webpBytes <= WHATSAPP_MAX_BYTES) {
-        break;
-      }
+      webpBytes = (await fsp.stat(webpPath)).size;
+      if (webpBytes <= WHATSAPP_MAX_WEBP_BYTES) break;
     }
 
-    // Generate 96x96 PNG tray icon required by WhatsApp .wastickers packs
+    // 96x96 tray icon for WASticker packs
     const trayFilename = 'tray.png';
     const trayPath = path.join(jobDir, trayFilename);
     await execFileAsync(
@@ -895,107 +632,86 @@ app.post('/api/process', async (req, res) => {
       { timeout: 15000 }
     );
 
-    // 3. Process synchronized audio (.ogg Opus WhatsApp Voice Note + .mp3 + real waveform)
+    // 2. Unified Sound Track (.opus for WASticker 2026 Sound Pack + .mp3 for web preview + 512x512 .mp4 with embedded sound for WhatsApp Create)
     const hasUsableAudio =
       Boolean(audioEnabled) &&
       ((customAudio && customAudio.hasAudio && fs.existsSync(customAudio.filePath)) ||
         sourceVideo.hasAudio);
 
-    let oggUrl = null;
+    let opusUrl = null;
     let mp3Url = null;
-    let oggBytes = 0;
-    let mp3Bytes = 0;
-    let waveform = [];
     let mp4Url = null;
+    let opusBytes = 0;
     let mp4Bytes = 0;
+
+    const mp4Filename = 'figurinha-com-som.mp4';
+    const mp4Path = path.join(jobDir, mp4Filename);
+    const mp4VideoFilter = buildMp4FilterComplex({
+      fitMode: validFit,
+      zoom: safeZoom,
+      panX: safePanX,
+      panY: safePanY,
+      speed: safeSpeed,
+      fps: 20
+    });
 
     if (hasUsableAudio) {
       const audioSourcePath =
         customAudio && customAudio.hasAudio ? customAudio.filePath : sourceVideo.filePath;
       const audioStart = customAudio && customAudio.hasAudio ? 0 : safeStart;
-      const audioDuration = finalStickerDuration;
 
       const audioFilter = buildAudioFilterChain({
         speed: customAudio ? 1.0 : safeSpeed,
         volume: safeVolume,
         voiceEffect: validVoice,
-        fadeAudio: Boolean(fadeAudio),
-        effectiveDuration: audioDuration
+        effectiveDuration: finalStickerDuration
       });
 
-      const oggFilename = 'audio-whatsapp.ogg';
-      const mp3Filename = 'audio-figurinha.mp3';
-      const oggPath = path.join(jobDir, oggFilename);
+      const opusFilename = 'som.opus'; // Exact .opus extension required by WhatsApp 2026 StickerContentProvider
+      const mp3Filename = 'preview.mp3';
+      const opusPath = path.join(jobDir, opusFilename);
       const mp3Path = path.join(jobDir, mp3Filename);
 
       await Promise.all([
-        // Native WhatsApp Voice Note specification: Ogg Opus 48kHz mono VoIP
+        // Official WhatsApp 2026 Sticker Sound file (.opus, <= 100KB, mono 32k, gapless granule timestamps)
         execFileAsync(
           ffmpegPath,
           [
             '-y',
             '-ss', audioStart.toFixed(3),
-            '-t', (customAudio ? audioDuration : safeClipDuration).toFixed(3),
+            '-t', (customAudio ? finalStickerDuration : safeClipDuration).toFixed(3),
             '-i', audioSourcePath,
             '-vn',
+            '-ac', '1',
             '-af', audioFilter,
-            '-t', audioDuration.toFixed(3),
+            '-t', finalStickerDuration.toFixed(3),
             '-c:a', 'libopus',
             '-b:a', '32k',
-            '-ar', '48000',
-            '-ac', '1',
-            '-application', 'voip',
-            oggPath
+            '-map_metadata', '-1',
+            opusPath
           ],
           { timeout: 30000 }
         ),
-        // Universal MP3 audio
         execFileAsync(
           ffmpegPath,
           [
             '-y',
             '-ss', audioStart.toFixed(3),
-            '-t', (customAudio ? audioDuration : safeClipDuration).toFixed(3),
+            '-t', (customAudio ? finalStickerDuration : safeClipDuration).toFixed(3),
             '-i', audioSourcePath,
             '-vn',
+            '-ac', '1',
             '-af', audioFilter,
-            '-t', audioDuration.toFixed(3),
+            '-t', finalStickerDuration.toFixed(3),
             '-c:a', 'libmp3lame',
             '-b:a', '96k',
-            '-ar', '44100',
-            '-ac', '1',
             mp3Path
           ],
           { timeout: 30000 }
         )
       ]);
 
-      const [oggStat, mp3Stat, peaks] = await Promise.all([
-        fsp.stat(oggPath),
-        fsp.stat(mp3Path),
-        extractWaveformPeaks(mp3Path, 36)
-      ]);
-
-      oggBytes = oggStat.size;
-      mp3Bytes = mp3Stat.size;
-      waveform = peaks;
-      oggUrl = `/api/media/outputs/${jobId}/${oggFilename}`;
-      mp3Url = `/api/media/outputs/${jobId}/${mp3Filename}`;
-
-      // 4. Also produce a 512x512 MP4 Video-Sticker with embedded sound for single-file sharing/Status
-      const mp4Filename = 'video-com-som.mp4';
-      const mp4Path = path.join(jobDir, mp4Filename);
-      const mp4VideoFilter = buildVideoFilterComplex({
-        fitMode: validFit === 'contain-transparent' ? 'contain-blur' : validFit,
-        zoom: safeZoom,
-        panX: safePanX,
-        panY: safePanY,
-        speed: safeSpeed,
-        boomerang: useBoomerang,
-        fps: 20,
-        applyAlphaMask: false
-      }).replace('format=yuva420p[vout]', 'format=yuv420p[vout]');
-
+      // Unified 512x512 Sound Sticker MP4 (H.264 + AAC without edit list) ready for WhatsApp -> Figurinhas -> + Criar (Com som original)
       await execFileAsync(
         ffmpegPath,
         [
@@ -1011,17 +727,48 @@ app.post('/api/process', async (req, res) => {
           '-shortest',
           '-c:v', 'libx264',
           '-preset', 'veryfast',
-          '-crf', '25',
+          '-crf', '24',
           '-pix_fmt', 'yuv420p',
           '-c:a', 'aac',
           '-b:a', '96k',
+          '-ac', '1',
+          '-use_editlist', '0',
+          '-map_metadata', '-1',
           '-movflags', '+faststart',
           mp4Path
         ],
         { timeout: 45000 }
       );
-      const mp4Stat = await fsp.stat(mp4Path);
+
+      const [opusStat, mp4Stat] = await Promise.all([fsp.stat(opusPath), fsp.stat(mp4Path)]);
+      opusBytes = opusStat.size;
       mp4Bytes = mp4Stat.size;
+      opusUrl = `/api/media/outputs/${jobId}/${opusFilename}`;
+      mp3Url = `/api/media/outputs/${jobId}/${mp3Filename}`;
+      mp4Url = `/api/media/outputs/${jobId}/${mp4Filename}`;
+    } else {
+      // Silent 512x512 MP4 fallback when user muted the sticker
+      await execFileAsync(
+        ffmpegPath,
+        [
+          '-y',
+          '-ss', safeStart.toFixed(3),
+          '-t', safeClipDuration.toFixed(3),
+          '-i', sourceVideo.filePath,
+          '-i', overlayPath,
+          '-filter_complex', mp4VideoFilter,
+          '-map', '[vout]',
+          '-an',
+          '-c:v', 'libx264',
+          '-preset', 'veryfast',
+          '-crf', '24',
+          '-pix_fmt', 'yuv420p',
+          '-movflags', '+faststart',
+          mp4Path
+        ],
+        { timeout: 45000 }
+      );
+      mp4Bytes = (await fsp.stat(mp4Path)).size;
       mp4Url = `/api/media/outputs/${jobId}/${mp4Filename}`;
     }
 
@@ -1033,31 +780,25 @@ app.post('/api/process', async (req, res) => {
       jobDir,
       webpPath,
       trayPath,
-      oggPath: oggUrl ? path.join(jobDir, 'audio-whatsapp.ogg') : null,
-      mp3Path: mp3Url ? path.join(jobDir, 'audio-figurinha.mp3') : null,
-      mp4Path: mp4Url ? path.join(jobDir, 'video-com-som.mp4') : null,
+      opusPath: opusUrl ? path.join(jobDir, 'som.opus') : null,
+      mp3Path: mp3Url ? path.join(jobDir, 'preview.mp3') : null,
+      mp4Path,
       webpUrl: `/api/media/outputs/${jobId}/${webpFilename}`,
       trayUrl: `/api/media/outputs/${jobId}/${trayFilename}`,
-      oggUrl,
+      opusUrl,
       mp3Url,
       mp4Url,
       specs: {
         width: WHATSAPP_SIZE_PX,
         height: WHATSAPP_SIZE_PX,
-        webpBytes,
         webpKb: Number((webpBytes / 1024).toFixed(1)),
-        whatsappValid: webpBytes <= 500 * 1024,
+        opusKb: opusBytes ? Number((opusBytes / 1024).toFixed(1)) : 0,
+        mp4Kb: mp4Bytes ? Number((mp4Bytes / 1024).toFixed(1)) : 0,
+        whatsappValid: webpBytes <= 500 * 1024 && opusBytes <= 256 * 1024,
         durationSec: finalStickerDuration,
         fps: chosenProfile.fps,
-        quality: chosenProfile.quality,
-        passesUsed,
-        oggKb: oggBytes ? Number((oggBytes / 1024).toFixed(1)) : 0,
-        mp3Kb: mp3Bytes ? Number((mp3Bytes / 1024).toFixed(1)) : 0,
-        mp4Kb: mp4Bytes ? Number((mp4Bytes / 1024).toFixed(1)) : 0,
-        hasAudio: Boolean(oggUrl),
-        voiceEffect: validVoice
+        hasAudio: Boolean(opusUrl)
       },
-      waveform,
       createdAt: Date.now()
     };
 
@@ -1069,28 +810,27 @@ app.post('/api/process', async (req, res) => {
       title: resultRecord.title,
       webpUrl: resultRecord.webpUrl,
       trayUrl: resultRecord.trayUrl,
-      oggUrl: resultRecord.oggUrl,
+      opusUrl: resultRecord.opusUrl,
       mp3Url: resultRecord.mp3Url,
       mp4Url: resultRecord.mp4Url,
-      specs: resultRecord.specs,
-      waveform: resultRecord.waveform
+      specs: resultRecord.specs
     });
   } catch (err) {
     console.error('Erro ao processar figurinha:', err);
     return res.status(500).json({
-      error: `Falha ao processar a figurinha: ${err.message}`
+      error: `Falha ao criar a figurinha: ${err.message}`
     });
   }
 });
 
-// Export a .wastickers pack OR a complete .zip bundle (WebP stickers + Opus/MP3 audios + MP4s)
+// Export WASticker 2026 Sound Pack (contents.json with sound_file: "*.opus" + 512x512 .webp)
 app.post('/api/pack/export', async (req, res) => {
   try {
     const {
       stickerIds = [],
       packName = 'Minhas Figurinhas com Som',
-      packAuthor = 'ZapSticker Studio',
-      format = 'zip' // 'zip' (complete kit with audios) or 'wastickers' (Sticker Maker pack)
+      packAuthor = 'Criador de Figurinhas',
+      format = 'wastickers'
     } = req.body || {};
 
     const validStickers = (Array.isArray(stickerIds) ? stickerIds : [])
@@ -1099,15 +839,14 @@ app.post('/api/pack/export', async (req, res) => {
       .slice(0, 30);
 
     if (!validStickers.length) {
-      return res.status(400).json({ error: 'Adicione pelo menos 1 figurinha ao pacote antes de exportar.' });
+      return res.status(400).json({ error: 'Crie pelo menos 1 figurinha antes de baixar o pacote.' });
     }
 
-    const packSlug = sanitizeSlug(packName, 'pacote-figurinhas');
+    const packSlug = sanitizeSlug(packName, 'figurinhas-com-som');
     const isWaStickers = format === 'wastickers';
     const ext = isWaStickers ? 'wastickers' : 'zip';
-    const contentType = isWaStickers ? 'application/octet-stream' : 'application/zip';
 
-    res.setHeader('Content-Type', contentType);
+    res.setHeader('Content-Type', isWaStickers ? 'application/octet-stream' : 'application/zip');
     res.setHeader('Content-Disposition', `attachment; filename="${packSlug}.${ext}"`);
 
     const archive = archiver('zip', { zlib: { level: 6 } });
@@ -1116,49 +855,53 @@ app.post('/api/pack/export', async (req, res) => {
     });
     archive.pipe(res);
 
-    // Tray icon 96x96 required by WhatsApp third-party sticker pack importers
     const firstTray = validStickers[0].trayPath;
     if (firstTray && fs.existsSync(firstTray)) {
       archive.file(firstTray, { name: 'tray.png' });
     }
 
-    if (isWaStickers) {
-      // Standard Sticker Maker (.wastickers) archive layout
-      archive.append(String(packName).slice(0, 128), { name: 'title.txt' });
-      archive.append(String(packAuthor).slice(0, 128), { name: 'author.txt' });
-      validStickers.forEach((st, index) => {
-        archive.file(st.webpPath, { name: `${index + 1}_${st.slug}.webp` });
-      });
-    } else {
-      // Complete Combo Kit (.zip) containing 512x512 WebP stickers + WhatsApp .ogg Opus voice notes + .mp3 + .mp4
-      validStickers.forEach((st, index) => {
-        const prefix = `${String(index + 1).padStart(2, '0')}-${st.slug}`;
-        archive.file(st.webpPath, { name: `figurinhas-webp/${prefix}.webp` });
-        if (st.oggPath && fs.existsSync(st.oggPath)) {
-          archive.file(st.oggPath, { name: `audios-whatsapp-ogg/${prefix}.ogg` });
-        }
-        if (st.mp3Path && fs.existsSync(st.mp3Path)) {
-          archive.file(st.mp3Path, { name: `audios-mp3/${prefix}.mp3` });
-        }
-        if (st.mp4Path && fs.existsSync(st.mp4Path)) {
-          archive.file(st.mp4Path, { name: `videos-com-som-mp4/${prefix}.mp4` });
-        }
-      });
+    // Official 2026 WhatsApp Sticker Sounds contents.json schema (with sound_file: "*.opus")
+    const stickersManifest = [];
+    validStickers.forEach((st, idx) => {
+      const baseName = `${String(idx + 1).padStart(2, '0')}_${st.slug}`;
+      const imageFile = `${baseName}.webp`;
+      archive.file(st.webpPath, { name: imageFile });
 
-      const instructions = [
-        `PACOTE: ${packName}`,
-        `AUTOR: ${packAuthor}`,
-        `TOTAL DE FIGURINHAS: ${validStickers.length}`,
-        '',
-        'COMO USAR NO WHATSAPP:',
-        '1. As figurinhas oficiais estão na pasta "figurinhas-webp/" em formato WebP animado 512x512 (< 500 KB).',
-        '   Você pode enviar pelo WhatsApp Web (arrastando como figurinha) ou importar no celular com Sticker Maker usando a opção .wastickers do estúdio.',
-        '2. Os áudios sincronizados estão em "audios-whatsapp-ogg/" (codec Opus nativo de nota de voz do WhatsApp) e "audios-mp3/".',
-        '   No WhatsApp, envie a figurinha e logo abaixo compartilhe o áudio correspondente para o combo clássico de Figurinha + Áudio!',
-        '3. Na pasta "videos-com-som-mp4/" está a versão quadrada 512x512 com som embutido num único arquivo.'
-      ].join('\n');
-      archive.append(instructions, { name: 'COMO-USAR-NO-WHATSAPP.txt' });
-    }
+      const entry = {
+        image_file: imageFile,
+        emojis: ['😂', '🔊']
+      };
+
+      if (st.opusPath && fs.existsSync(st.opusPath)) {
+        const soundFile = `${baseName}.opus`;
+        archive.file(st.opusPath, { name: soundFile });
+        entry.sound_file = soundFile;
+      }
+
+      if (!isWaStickers && st.mp4Path && fs.existsSync(st.mp4Path)) {
+        archive.file(st.mp4Path, { name: `prontas-para-whatsapp/${baseName}.mp4` });
+      }
+
+      stickersManifest.push(entry);
+    });
+
+    const contentsJson = {
+      sticker_packs: [
+        {
+          identifier: packSlug,
+          name: String(packName).slice(0, 128),
+          publisher: String(packAuthor).slice(0, 128),
+          tray_image_file: 'tray.png',
+          image_data_version: String(Date.now()),
+          animated_sticker_pack: true,
+          stickers: stickersManifest
+        }
+      ]
+    };
+
+    archive.append(JSON.stringify(contentsJson, null, 2), { name: 'contents.json' });
+    archive.append(String(packName).slice(0, 128), { name: 'title.txt' });
+    archive.append(String(packAuthor).slice(0, 128), { name: 'author.txt' });
 
     await archive.finalize();
   } catch (err) {
@@ -1168,7 +911,6 @@ app.post('/api/pack/export', async (req, res) => {
   }
 });
 
-// Periodic cleanup of old temporary uploads/outputs (> 2 hours)
 setInterval(async () => {
   const cutoff = Date.now() - 2 * 60 * 60 * 1000;
   for (const [id, item] of mediaRegistry.entries()) {
@@ -1186,5 +928,5 @@ setInterval(async () => {
 }, 15 * 60 * 1000).unref();
 
 app.listen(PORT, HOST, () => {
-  console.log(`ZapSticker Studio ativo em http://localhost:${PORT}`);
+  console.log(`Estúdio ativo em http://localhost:${PORT}`);
 });
