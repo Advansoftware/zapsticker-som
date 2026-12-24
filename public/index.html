@@ -226,12 +226,22 @@
             </div>
           </details>
 
-          <!-- Processing Progress -->
-          <div id="process-progress-wrap" class="upload-progress" hidden>
-            <div class="upload-progress-text">
-              <label for="process-progress-bar">Processando figurinha com áudio...</label>
+          <!-- Processing Progress with Exact Percentage & Stage Stepper -->
+          <div id="process-progress-wrap" class="upload-progress process-card" hidden>
+            <div class="process-top-row">
+              <label for="process-progress-bar" id="process-step-label" class="process-step-title">Etapa 1/4 · Preparando recorte...</label>
+              <div class="process-metrics">
+                <span id="process-elapsed-label" class="process-elapsed">0,0 s</span>
+                <span id="process-pct-label" class="process-pct-badge">0%</span>
+              </div>
             </div>
-            <progress id="process-progress-bar"></progress>
+            <progress id="process-progress-bar" max="100" value="0"></progress>
+            <div class="process-stages-grid" aria-hidden="true">
+              <span class="stage-chip" data-stage="1">1. Recorte</span>
+              <span class="stage-chip" data-stage="2">2. Áudio</span>
+              <span class="stage-chip" data-stage="3">3. Vídeo+Som</span>
+              <span class="stage-chip" data-stage="4">4. Figurinha</span>
+            </div>
           </div>
 
           <!-- Primary Green Pill CTA + Cancelar -->

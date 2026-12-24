@@ -780,23 +780,95 @@ select {
   margin-block-start: 2px;
 }
 
-/* PROGRESS BAR */
+/* PROGRESS BAR & 4-STAGE LIVE TELEMETRY */
 .upload-progress {
   width: 100%;
-  padding: 10px 14px;
+  padding: 12px 14px;
   border-radius: var(--radius-md);
   background: var(--surface-soft);
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 8px;
 }
 
-.upload-progress-text {
+.process-card {
+  background: #f0fdf4;
+  border: 1.5px solid #bbf7d0;
+}
+
+.upload-progress-text,
+.process-top-row {
   display: flex;
+  align-items: center;
   justify-content: space-between;
+  gap: 8px;
   font-size: 0.82rem;
   font-weight: 700;
   color: var(--text-sub);
+}
+
+.process-step-title {
+  color: #14532d;
+  font-size: 0.83rem;
+  font-weight: 800;
+  line-height: 1.25;
+}
+
+.process-metrics {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.process-elapsed {
+  font-size: 0.76rem;
+  font-weight: 600;
+  color: #15803d;
+}
+
+.process-pct-badge {
+  min-inline-size: 46px;
+  padding: 2px 8px;
+  border-radius: var(--radius-pill);
+  background: var(--green-main);
+  color: var(--green-dark-ink);
+  font-size: 0.8rem;
+  font-weight: 800;
+  text-align: center;
+}
+
+.process-stages-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 5px;
+}
+
+.stage-chip {
+  padding: 4px 4px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.75);
+  border: 1px solid #d1fae5;
+  color: #64748b;
+  font-size: 0.7rem;
+  font-weight: 700;
+  text-align: center;
+  white-space: nowrap;
+  overflow: clip;
+  text-overflow: ellipsis;
+}
+
+.stage-chip.is-active {
+  background: #dcfce7;
+  border-color: var(--green-main);
+  color: #14532d;
+}
+
+.stage-chip.is-done {
+  background: var(--green-main);
+  border-color: var(--green-main);
+  color: var(--green-dark-ink);
 }
 
 progress {

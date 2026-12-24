@@ -673,15 +673,177 @@
     }
   });
 
-  // SUBMIT ("Usar esse trecho") -> CREATE UNIFIED SOUND STICKER
+  const STORAGE_KEYS = {
+    activeJob: 'zapsticker_active_job_v2',
+    activeVideo: 'zapsticker_active_video_v2',
+    pack: 'zapsticker_pack_v2',
+    lastResult: 'zapsticker_last_result_v2'
+  };
+
+  const processProgressBar = document.getElementById('process-progress-bar');
+  const processStepLabel = document.getElementById('process-step-label');
+  const processPctLabel = document.getElementById('process-pct-label');
+  const processElapsedLabel = document.getElementById('process-elapsed-label');
+  const stageChips = Array.from(document.querySelectorAll('.stage-chip'));
+
+  let activePollTimer = null;
+  let activeJobId = null;
+
+  function saveSessionJson(key, val) {
+    try {
+      if (val === null || val === undefined) sessionStorage.removeItem(key);
+      else sessionStorage.setItem(key, JSON.stringify(val));
+    } catch (_e) {
+      // ignore storage quota errors
+    }
+  }
+
+  function loadSessionJson(key) {
+    try {
+      const raw = sessionStorage.getItem(key);
+      return raw ? JSON.parse(raw) : null;
+    } catch (_e) {
+      return null;
+    }
+  }
+
+  function renderJobProgress({ percent = 0, stepIndex = 1, stepLabel = 'Processando...', elapsedSec = 0 }) {
+    const safePct = clamp(Math.round(percent), 0, 100);
+    el.processProgressWrap.hidden = false;
+    el.btnSubmitSlice.disabled = true;
+    el.btnSubmitSlice.textContent = `Processando (${safePct}%)...`;
+
+    if (processProgressBar) processProgressBar.value = safePct;
+    if (processStepLabel) processStepLabel.textContent = stepLabel;
+    if (processPctLabel) processPctLabel.textContent = `${safePct}%`;
+    if (processElapsedLabel) {
+      processElapsedLabel.textContent = `${Number(elapsedSec || 0).toFixed(1).replace('.', ',')} s`;
+    }
+
+    stageChips.forEach((chip) => {
+      const idx = Number(chip.dataset.stage) || 1;
+      chip.classList.toggle('is-done', idx < stepIndex || safePct >= 100);
+      chip.classList.toggle('is-active', idx === stepIndex && safePct < 100);
+    });
+  }
+
+  function resetProcessButtonUI() {
+    el.btnSubmitSlice.disabled = false;
+    el.btnSubmitSlice.textContent = 'Usar esse trecho';
+    el.processProgressWrap.hidden = true;
+  }
+
+  function stopPollingJob() {
+    if (activePollTimer) {
+      clearTimeout(activePollTimer);
+      activePollTimer = null;
+    }
+  }
+
+  async function pollJobOnce(jobId) {
+    if (!jobId) return;
+    try {
+      const resp = await fetch(`/api/jobs/${encodeURIComponent(jobId)}`, { cache: 'no-store' });
+      if (resp.status === 404) {
+        activeJobId = null;
+        saveSessionJson(STORAGE_KEYS.activeJob, null);
+        resetProcessButtonUI();
+        showError('O processamento anterior expirou porque o servidor reiniciou. Toque em "Usar esse trecho" novamente.');
+        return;
+      }
+      const job = await resp.json();
+      if (!resp.ok) throw new Error(job.error || 'Falha ao consultar progresso.');
+
+      if (job.status === 'processing') {
+        renderJobProgress(job);
+        activePollTimer = setTimeout(() => pollJobOnce(jobId), 350);
+        return;
+      }
+
+      if (job.status === 'done' && job.result) {
+        renderJobProgress({ percent: 100, stepIndex: 4, stepLabel: 'Concluído!', elapsedSec: job.elapsedSec });
+        activeJobId = null;
+        saveSessionJson(STORAGE_KEYS.activeJob, null);
+        saveSessionJson(STORAGE_KEYS.lastResult, job.result);
+        resetProcessButtonUI();
+
+        state.currentResult = job.result;
+        if (!state.packStickers.some((s) => s.stickerId === job.result.stickerId)) {
+          addStickerToPack(job.result);
+          saveSessionJson(STORAGE_KEYS.pack, state.packStickers);
+        }
+        showResultScreen(job.result);
+        announce('Figurinha com áudio pronta!');
+        return;
+      }
+
+      if (job.status === 'error') {
+        activeJobId = null;
+        saveSessionJson(STORAGE_KEYS.activeJob, null);
+        resetProcessButtonUI();
+        showError(job.error || 'Erro ao criar a figurinha.');
+      }
+    } catch (_netErr) {
+      // Transient network pause while switching mobile apps: retry smoothly when back online
+      if (activeJobId === jobId) {
+        activePollTimer = setTimeout(() => pollJobOnce(jobId), 900);
+      }
+    }
+  }
+
+  function startTrackingJob(jobId, initialMeta = {}) {
+    stopPollingJob();
+    activeJobId = jobId;
+    saveSessionJson(STORAGE_KEYS.activeJob, { jobId });
+    if (state.video) saveSessionJson(STORAGE_KEYS.activeVideo, state.video);
+    renderJobProgress({
+      percent: initialMeta.percent || 2,
+      stepIndex: initialMeta.stepIndex || 1,
+      stepLabel: initialMeta.stepLabel || 'Etapa 1/4 · Iniciando processamento...',
+      elapsedSec: 0
+    });
+    pollJobOnce(jobId);
+  }
+
+  // Automatic recovery when switching back from WhatsApp/other apps or reloading tab!
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden && activeJobId) {
+      stopPollingJob();
+      pollJobOnce(activeJobId);
+    }
+  });
+
+  window.addEventListener('pageshow', () => {
+    if (activeJobId) {
+      stopPollingJob();
+      pollJobOnce(activeJobId);
+    }
+  });
+
+  // Restore saved session pack & in-flight job on page load
+  (() => {
+    const savedPack = loadSessionJson(STORAGE_KEYS.pack);
+    if (Array.isArray(savedPack) && savedPack.length) {
+      state.packStickers = savedPack;
+      updatePackUI();
+    }
+    const savedJob = loadSessionJson(STORAGE_KEYS.activeJob);
+    const savedVideo = loadSessionJson(STORAGE_KEYS.activeVideo);
+    if (savedJob && savedJob.jobId) {
+      if (savedVideo && !state.video) {
+        openVideoInEditor(savedVideo);
+        el.editorVideo.pause();
+      }
+      startTrackingJob(savedJob.jobId, { percent: 10, stepLabel: 'Retomando processamento em andamento...' });
+    }
+  })();
+
+  // SUBMIT ("Usar esse trecho") -> START ASYNC BACKGROUND JOB WITH REAL 0-100% PROGRESS
   el.editorForm.addEventListener('submit', async (e) => {
     e.preventDefault();
-    if (!state.video) return;
+    if (!state.video || activeJobId) return;
     clearError();
-
     el.editorVideo.pause();
-    el.btnSubmitSlice.disabled = true;
-    el.processProgressWrap.hidden = false;
 
     const voiceFx = (document.querySelector('input[name="voiceEffect"]:checked') || {}).value || 'normal';
 
@@ -702,24 +864,26 @@
       stickerTitle: (state.video.originalName || 'Figurinha').replace(/[.][a-z0-9]+$/i, '')
     };
 
+    renderJobProgress({
+      percent: 2,
+      stepIndex: 1,
+      stepLabel: 'Etapa 1/4 · Enviando corte para processamento...',
+      elapsedSec: 0
+    });
+
     try {
-      const resp = await fetch('/api/process', {
+      const resp = await fetch('/api/jobs', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload)
       });
-      const result = await resp.json();
-      if (!resp.ok) throw new Error(result.error || 'Erro ao criar figurinha.');
+      const jobStart = await resp.json();
+      if (!resp.ok) throw new Error(jobStart.error || 'Erro ao iniciar processamento.');
 
-      state.currentResult = result;
-      addStickerToPack(result);
-      showResultScreen(result);
-      announce('Figurinha com áudio pronta!');
+      startTrackingJob(jobStart.jobId, jobStart);
     } catch (err) {
+      resetProcessButtonUI();
       showError(err.message);
-    } finally {
-      el.btnSubmitSlice.disabled = false;
-      el.processProgressWrap.hidden = true;
     }
   });
 
@@ -850,6 +1014,7 @@
       del.textContent = '✕';
       del.addEventListener('click', () => {
         state.packStickers = state.packStickers.filter((x) => x.stickerId !== st.stickerId);
+        saveSessionJson(STORAGE_KEYS.pack, state.packStickers);
         renderPackModal();
       });
 
