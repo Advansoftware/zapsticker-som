@@ -1,11 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.advansoftware.zapstickersom"
-    android:versionCode="5"
-    android:versionName="3.1.0">
+    android:versionCode="6"
+    android:versionName="3.2.0">
 
-    <!-- 100% offline processing: no INTERNET permission required -->
+    <!-- Video/audio/sticker processing stays 100% offline on-device.
+         INTERNET + REQUEST_INSTALL_PACKAGES are used exclusively by GithubUpdater
+         to check, download, and install official updates from GitHub Releases. -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <!-- Android 11+ package visibility required to inspect & launch WhatsApp sticker intents -->
     <queries>
@@ -62,5 +66,11 @@
             android:enabled="true"
             android:exported="true"
             android:readPermission="com.whatsapp.sticker.READ" />
+
+        <provider
+            android:name=".ApkUpdateProvider"
+            android:authorities="com.advansoftware.zapstickersom.apkprovider"
+            android:exported="false"
+            android:grantUriPermissions="true" />
     </application>
 </manifest>

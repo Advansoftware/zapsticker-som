@@ -4,7 +4,7 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 APP_DIR="${ROOT_DIR}/android/app"
 BUILD_DIR="${ROOT_DIR}/android/build"
-OUT_APK="${ROOT_DIR}/dist/ZapStickerSom-v3.1.0.apk"
+OUT_APK="${ROOT_DIR}/dist/ZapStickerSom-v3.2.0.apk"
 
 SDK_DIR="/opt/android-sdk"
 BUILD_TOOLS="${SDK_DIR}/build-tools/35.0.0"
@@ -84,23 +84,47 @@ EOF
   "${BUILD_DIR}/aligned.apk"
 
 # 9. Automated verification checks
-echo "=== APK SIZE ==="
+echo "=== APK SIZE & SHA-256 ==="
 ls -lh "${OUT_APK}"
+stat -c%s "${OUT_APK}"
+sha256sum "${OUT_APK}"
 
 echo "=== APKSIGNER VERIFY ==="
 "${BUILD_TOOLS}/apksigner" verify --verbose "${OUT_APK}"
 
-echo "=== BADGING & ZERO-INTERNET CHECK ==="
+echo "=== BADGING & UPDATER PERMISSIONS CHECK ==="
 BADGING="$("${BUILD_TOOLS}/aapt2" dump badging "${OUT_APK}")"
 echo "${BADGING}" | head -n 20
-if echo "${BADGING}" | grep -q "android.permission.INTERNET"; then
-  echo "ERROR: android.permission.INTERNET MUST NOT BE PRESENT in v3.1.0!"
-  exit 1
-fi
-echo "OFFLINE CHECK PASSED: android.permission.INTERNET is ABSENT!"
+for req_perm in "android.permission.INTERNET" "android.permission.REQUEST_INSTALL_PACKAGES"; do
+  if ! echo "${BADGING}" | grep -q "${req_perm}"; then
+    echo "ERROR: ${req_perm} MUST BE PRESENT in v3.2.0 for GitHub self-updates!"
+    exit 1
+  fi
+done
+echo "UPDATER PERMISSIONS PASSED: INTERNET & REQUEST_INSTALL_PACKAGES are PRESENT!"
+
+echo "=== MEDIA ENGINE OFFLINE ISOLATION CHECK ==="
+for f in \
+  "${APP_DIR}/src/com/advansoftware/zapstickersom/LocalStickerEngine.java" \
+  "${APP_DIR}/src/com/advansoftware/zapstickersom/LocalAudioProcessor.java" \
+  "${APP_DIR}/src/com/advansoftware/zapstickersom/AnimatedWebpMuxer.java" \
+  "${APP_DIR}/src/com/advansoftware/zapstickersom/M4aMuxer.java" \
+  "${APP_DIR}/assets/www/app.js"; do
+  if grep -qE "HttpURLConnection|fetch\(|XMLHttpRequest|run\.app" "${f}"; then
+    echo "ERROR: Network call found in offline module ${f}!"
+    exit 1
+  fi
+done
+echo "OFFLINE ISOLATION PASSED: media engine & app.js contain ZERO network calls!"
 
 echo "=== MANIFEST PROVIDER & QUERIES ==="
-"${BUILD_TOOLS}/aapt2" dump xmltree --file AndroidManifest.xml "${OUT_APK}" | grep -E "package=|versionCode|versionName|StickerContentProvider|com.whatsapp"
+"${BUILD_TOOLS}/aapt2" dump xmltree --file AndroidManifest.xml "${OUT_APK}" | grep -E "package=|versionCode|versionName|StickerContentProvider|ApkUpdateProvider|com.whatsapp"
+for req_prov in "StickerContentProvider" "ApkUpdateProvider"; do
+  if ! "${BUILD_TOOLS}/aapt2" dump xmltree --file AndroidManifest.xml "${OUT_APK}" | grep -q "${req_prov}"; then
+    echo "ERROR: ${req_prov} missing from manifest!"
+    exit 1
+  fi
+done
 
 echo "=== ASSET COMPRESSION & BUNDLED UI CHECK ==="
 python3 - "${OUT_APK}" <<'EOF'
@@ -132,4 +156,4 @@ with zipfile.ZipFile(apk, "r") as z:
         info = z.getinfo(path)
         print(f"UI ASSET {path}: size={info.file_size}")
 EOF
-echo "ALL v3.1.0 APK CHECKS PASSED!"
+echo "ALL v3.2.0 APK CHECKS PASSED!"

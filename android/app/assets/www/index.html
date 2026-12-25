@@ -32,10 +32,22 @@
           <span class="brand-name">ZapSticker Som</span>
         </div>
 
-        <span id="wa-status-chip" class="wa-status-chip" title="Processamento 100% offline">
-          <span class="status-dot" aria-hidden="true"></span>
-          <span id="wa-status-text">100% offline</span>
-        </span>
+        <div class="header-actions">
+          <span id="wa-status-chip" class="wa-status-chip" title="Processamento 100% offline">
+            <span class="status-dot" aria-hidden="true"></span>
+            <span id="wa-status-text">Offline</span>
+          </span>
+
+          <button type="button" id="btn-check-update" class="icon-btn update-header-btn" aria-label="Buscar atualizações no GitHub" title="Atualizações">
+            <svg aria-hidden="true" viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/>
+              <path d="M3 3v5h5"/>
+              <path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/>
+              <path d="M16 16h5v5"/>
+            </svg>
+            <span id="update-header-dot" class="update-dot" hidden aria-hidden="true"></span>
+          </button>
+        </div>
       </div>
 
       <div id="header-sub" class="header-row" hidden>
@@ -115,6 +127,19 @@
           <progress id="home-loading-bar" max="100"></progress>
         </div>
       </div>
+
+      <!-- Non-blocking GitHub Update Banner (below hero card to avoid layout shift) -->
+      <section id="update-banner" class="update-banner" aria-label="Nova versão disponível" hidden>
+        <div class="update-banner-copy">
+          <span class="update-tag">Nova versão</span>
+          <strong id="update-banner-title" class="update-banner-title">ZapSticker Som disponível</strong>
+          <span id="update-banner-sub" class="update-banner-sub">Toque para baixar pelo GitHub</span>
+        </div>
+        <div class="update-banner-actions">
+          <button type="button" id="btn-banner-update" class="btn-primary compact">Atualizar</button>
+          <button type="button" id="btn-banner-dismiss" class="icon-btn sm" aria-label="Fechar aviso de atualização">✕</button>
+        </div>
+      </section>
 
       <!-- Recent Saved Stickers Strip -->
       <section id="recent-section" class="recent-section" hidden>
@@ -561,6 +586,55 @@
         </form>
         <button type="button" id="btn-confirm-delete-yes" class="btn-danger flex-1">Remover</button>
       </div>
+    </div>
+  </dialog>
+
+  <dialog id="dialog-update" closedby="any" aria-labelledby="update-dialog-title">
+    <div class="dialog-inner">
+      <div class="dialog-head">
+        <h1 id="update-dialog-title">Atualizações do app</h1>
+        <form method="dialog">
+          <button value="close" class="icon-btn sm" aria-label="Fechar">✕</button>
+        </form>
+      </div>
+
+      <div class="update-meta-card">
+        <div class="update-version-row">
+          <span class="update-ver-label">Versão instalada: <strong id="update-installed-ver" class="tabular">v3.2.0</strong></span>
+          <span id="update-target-pill" class="update-target-pill tabular" hidden>v3.2.1</span>
+        </div>
+        <div class="update-repo-row">
+          <span class="update-repo-caption">GitHub · Advansoftware/zapsticker-som</span>
+          <span id="update-size-pill" class="update-size-pill tabular" hidden>—</span>
+        </div>
+      </div>
+
+      <div id="update-progress-wrap" class="inline-progress-box" hidden>
+        <div class="progress-meta-row">
+          <label for="update-progress-bar" id="update-progress-label">Buscando atualizações...</label>
+          <span id="update-progress-meta" class="tabular"></span>
+        </div>
+        <progress id="update-progress-bar" max="100"></progress>
+      </div>
+
+      <div id="update-status-box" class="update-status-box" role="status" aria-live="polite">
+        Verifique se há uma versão mais nova publicada no GitHub.
+      </div>
+
+      <div id="update-notes-wrap" class="update-notes-wrap" hidden>
+        <h2 class="update-notes-title">Novidades desta versão</h2>
+        <ul id="update-notes-list" class="update-notes-list"></ul>
+      </div>
+
+      <div class="update-dialog-actions">
+        <button type="button" id="btn-update-primary" class="btn-primary full">Buscar atualização</button>
+        <button type="button" id="btn-update-secondary" class="btn-secondary full" hidden>Ver no GitHub</button>
+      </div>
+
+      <label class="update-auto-row">
+        <input type="checkbox" id="chk-auto-update" checked>
+        <span>Buscar atualizações sozinho ao abrir o app</span>
+      </label>
     </div>
   </dialog>
 

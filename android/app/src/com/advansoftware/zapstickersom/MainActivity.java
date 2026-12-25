@@ -17,6 +17,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.provider.MediaStore;
 import android.provider.OpenableColumns;
+import android.provider.Settings;
 import android.view.HapticFeedbackConstants;
 import android.view.View;
 import android.view.ViewGroup;
@@ -44,10 +45,12 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
- * 100% offline Android host for ZapSticker Som v3.1.0:
- * - Zero internet / zero cloud backend required
+ * ZapSticker Som v3.2.0 Android host:
+ * - Video/audio/sticker processing stays 100% offline on-device
+ * - Automatic & manual self-updates from GitHub Releases (Advansoftware/zapsticker-som)
  * - Receives shared videos directly from TikTok, Instagram, Kwai, WhatsApp & Gallery (ACTION_SEND / VIEW)
  * - Native video/audio pickers, camera capture & MediaRecorder AAC mic dubbing
  * - Chromium AndroidStreamReaderURLLoader-safe local media streaming + Blob fast-path for freeze-free trimming
@@ -63,10 +66,13 @@ public class MainActivity extends Activity {
     private static final int REQ_PICK_AUDIO = 103;
     private static final int REQ_ADD_PACK = 200;
     private static final int REQ_MIC_PERMISSION = 301;
+    private static final int REQ_UNKNOWN_SOURCES = 401;
 
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
+    private final ExecutorService updateExecutor = Executors.newSingleThreadExecutor();
     private final Object pendingVideoLock = new Object();
+    private final AtomicBoolean updateDownloadCancelled = new AtomicBoolean(false);
 
     private WebView webView;
     private FrameLayout rootLayout;
@@ -76,6 +82,10 @@ public class MainActivity extends Activity {
     private JSONObject pendingVideoPayload = null;
 
     private volatile boolean canJsHandleBack = false;
+    private volatile GithubUpdater.ReleaseInfo latestRelease = null;
+    private volatile boolean pendingInstallAfterPermission = false;
+    private volatile boolean updateCheckInFlight = false;
+    private volatile boolean updateDownloadInFlight = false;
     private String lastPackId = "";
     private String lastPackName = "";
     private int lastUserCount = 0;
@@ -124,7 +134,7 @@ public class MainActivity extends Activity {
         settings.setAllowContentAccess(true);
         settings.setCacheMode(WebSettings.LOAD_NO_CACHE);
         settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
-        settings.setUserAgentString(settings.getUserAgentString() + " ZapStickerSomApp/3.1.0");
+        settings.setUserAgentString(settings.getUserAgentString() + " ZapStickerSomApp/" + GithubUpdater.getInstalledVersionName(this));
 
         webView.addJavascriptInterface(new AndroidStickerBridge(), "AndroidStickerBridge");
 
@@ -549,6 +559,27 @@ public class MainActivity extends Activity {
                 emitResultToJs(res);
                 emitPacksUpdatedToJs();
             } catch (Exception ignored) {}
+            return;
+        }
+
+        if (requestCode == REQ_UNKNOWN_SOURCES) {
+            pendingInstallAfterPermission = false;
+            if (Build.VERSION.SDK_INT < 26 || getPackageManager().canRequestPackageInstalls()) {
+                launchApkInstaller();
+            } else {
+                GithubUpdater.ReleaseInfo rel = latestRelease;
+                JSONObject s = new JSONObject();
+                try {
+                    s.put("state", "permission_required");
+                    s.put("message", "Ative \"Permitir desta fonte\" nas configurações do Android para instalar a atualização.");
+                    s.put("installedVersion", GithubUpdater.getInstalledVersionName(this));
+                    s.put("installedCode", GithubUpdater.getInstalledVersionCode(this));
+                    if (rel != null) {
+                        s.put("release", rel.toJson(GithubUpdater.getInstalledVersionName(this), GithubUpdater.getInstalledVersionCode(this)));
+                    }
+                } catch (Exception ignored) {}
+                emitUpdateState(s);
+            }
         }
     }
 
@@ -631,8 +662,10 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        updateDownloadCancelled.set(true);
         stopMicRecordingInternal(false);
         executor.shutdownNow();
+        updateExecutor.shutdownNow();
         if (webView != null) {
             webView.destroy();
             webView = null;
@@ -669,6 +702,192 @@ public class MainActivity extends Activity {
         });
     }
 
+    private void emitUpdateState(final JSONObject payload) {
+        emitJs("window.__onAppUpdateState && window.__onAppUpdateState(" + payload.toString() + ");");
+    }
+
+    private JSONObject baseUpdatePayload(String stateName) {
+        JSONObject o = new JSONObject();
+        try {
+            String curName = GithubUpdater.getInstalledVersionName(this);
+            long curCode = GithubUpdater.getInstalledVersionCode(this);
+            o.put("state", stateName);
+            o.put("installedVersion", curName);
+            o.put("installedCode", curCode);
+            o.put("autoUpdateEnabled", GithubUpdater.isAutoCheckEnabled(this));
+            o.put("repoReleasesUrl", GithubUpdater.REPO_RELEASES_URL);
+            GithubUpdater.ReleaseInfo rel = latestRelease;
+            if (rel != null) {
+                o.put("release", rel.toJson(curName, curCode));
+            }
+        } catch (Exception ignored) {}
+        return o;
+    }
+
+    private void runUpdateCheck(final boolean manual) {
+        if (updateCheckInFlight) return;
+        if (updateDownloadInFlight) return;
+        updateCheckInFlight = true;
+
+        if (manual) {
+            JSONObject checking = baseUpdatePayload("checking");
+            try {
+                checking.put("manual", true);
+                checking.put("message", "Consultando lançamentos no GitHub...");
+            } catch (Exception ignored) {}
+            emitUpdateState(checking);
+        }
+
+        updateExecutor.execute(() -> {
+            try {
+                String curName = GithubUpdater.getInstalledVersionName(MainActivity.this);
+                long curCode = GithubUpdater.getInstalledVersionCode(MainActivity.this);
+                GithubUpdater.ReleaseInfo rel = GithubUpdater.fetchLatestRelease(MainActivity.this);
+                boolean newer = GithubUpdater.isNewer(rel, curName, curCode);
+                if (newer) {
+                    latestRelease = rel;
+                    boolean cached = GithubUpdater.isCachedApkValidForRelease(MainActivity.this, rel);
+                    JSONObject o = baseUpdatePayload(cached ? "ready_to_install" : "available");
+                    o.put("manual", manual);
+                    o.put("cached", cached);
+                    o.put("message", cached
+                            ? "A versão " + rel.tagName + " já está baixada e verificada. Toque para instalar!"
+                            : "Nova versão " + rel.tagName + " disponível no GitHub.");
+                    emitUpdateState(o);
+                } else {
+                    latestRelease = null;
+                    if (manual) {
+                        JSONObject o = baseUpdatePayload("up_to_date");
+                        o.put("manual", true);
+                        o.put("message", "Você já está usando a versão mais recente (v" + curName + ").");
+                        emitUpdateState(o);
+                    }
+                }
+            } catch (Exception e) {
+                if (manual) {
+                    String errMsg = e.getMessage() != null ? e.getMessage() : "Sem conexão com o GitHub agora.";
+                    boolean looksOffline = e instanceof java.net.UnknownHostException
+                            || e instanceof java.net.ConnectException
+                            || e instanceof java.net.SocketTimeoutException;
+                    JSONObject o = baseUpdatePayload(looksOffline ? "offline" : "error");
+                    try {
+                        o.put("manual", true);
+                        o.put("message", looksOffline
+                                ? "Sem internet para buscar atualizações agora. Você pode continuar criando figurinhas offline normalmente."
+                                : errMsg);
+                    } catch (Exception ignored) {}
+                    emitUpdateState(o);
+                }
+            } finally {
+                updateCheckInFlight = false;
+            }
+        });
+    }
+
+    private void runUpdateDownload() {
+        final GithubUpdater.ReleaseInfo rel = latestRelease;
+        if (rel == null) {
+            runUpdateCheck(true);
+            return;
+        }
+        if (updateDownloadInFlight) return;
+
+        updateDownloadCancelled.set(false);
+        updateDownloadInFlight = true;
+
+        JSONObject start = baseUpdatePayload("downloading");
+        try {
+            start.put("percent", 0);
+            start.put("downloadedBytes", 0L);
+            start.put("totalBytes", rel.apkSizeBytes);
+            start.put("message", "Baixando " + rel.tagName + " do GitHub...");
+        } catch (Exception ignored) {}
+        emitUpdateState(start);
+
+        updateExecutor.execute(() -> {
+            try {
+                GithubUpdater.downloadAndVerifyApk(
+                        MainActivity.this,
+                        rel,
+                        updateDownloadCancelled,
+                        (percent, downloadedBytes, totalBytes) -> {
+                            JSONObject p = baseUpdatePayload("downloading");
+                            try {
+                                p.put("percent", percent);
+                                p.put("downloadedBytes", downloadedBytes);
+                                p.put("totalBytes", totalBytes);
+                                p.put("message", percent >= 100
+                                        ? "Verificando integridade do APK..."
+                                        : "Baixando " + rel.tagName + " do GitHub...");
+                            } catch (Exception ignored) {}
+                            emitUpdateState(p);
+                        }
+                );
+                updateDownloadInFlight = false;
+                mainHandler.post(this::triggerApkInstallOrPermission);
+            } catch (GithubUpdater.CancelledException ce) {
+                updateDownloadInFlight = false;
+                JSONObject c = baseUpdatePayload("cancelled");
+                try {
+                    c.put("message", "Download cancelado. Toque em Baixar quando quiser tentar novamente.");
+                } catch (Exception ignored) {}
+                emitUpdateState(c);
+            } catch (Exception e) {
+                updateDownloadInFlight = false;
+                JSONObject err = baseUpdatePayload("error");
+                try {
+                    err.put("message", e.getMessage() != null ? e.getMessage() : "Falha ao baixar a atualização.");
+                } catch (Exception ignored) {}
+                emitUpdateState(err);
+            }
+        });
+    }
+
+    private void triggerApkInstallOrPermission() {
+        File apkFile = ApkUpdateProvider.getUpdateApkFile(this);
+        if (!apkFile.exists() || !apkFile.isFile()) {
+            runUpdateDownload();
+            return;
+        }
+        if (Build.VERSION.SDK_INT >= 26 && !getPackageManager().canRequestPackageInstalls()) {
+            JSONObject p = baseUpdatePayload("permission_required");
+            try {
+                p.put("message", "Download concluído e verificado! Na próxima tela, ative \"Permitir desta fonte\" para instalar a atualização.");
+            } catch (Exception ignored) {}
+            emitUpdateState(p);
+            return;
+        }
+        launchApkInstaller();
+    }
+
+    private void launchApkInstaller() {
+        try {
+            File apkFile = ApkUpdateProvider.getUpdateApkFile(this);
+            if (!apkFile.exists() || !apkFile.isFile()) {
+                JSONObject err = baseUpdatePayload("error");
+                err.put("message", "Arquivo de atualização não encontrado. Baixe novamente.");
+                emitUpdateState(err);
+                return;
+            }
+            Uri apkUri = ApkUpdateProvider.getApkUri();
+            Intent intent = new Intent(Intent.ACTION_VIEW);
+            intent.setDataAndType(apkUri, "application/vnd.android.package-archive");
+            intent.setClipData(ClipData.newRawUri("ZapStickerSom", apkUri));
+            intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(intent);
+
+            JSONObject ready = baseUpdatePayload("ready_to_install");
+            ready.put("message", "Instalador do Android aberto. Confirme para atualizar mantendo todos os seus packs.");
+            emitUpdateState(ready);
+        } catch (Exception e) {
+            JSONObject err = baseUpdatePayload("error");
+            try {
+                err.put("message", "Não foi possível abrir o instalador do Android. Tente baixar pelo GitHub.");
+            } catch (Exception ignored) {}
+            emitUpdateState(err);
+        }
+    }
+
     private final class AndroidStickerBridge {
         @JavascriptInterface
         public boolean isNativeApp() { return true; }
@@ -683,6 +902,8 @@ public class MainActivity extends Activity {
             }
             if (pending != null) {
                 emitJs("window.__onLocalVideoReady && window.__onLocalVideoReady(" + pending.toString() + ");");
+            } else if (GithubUpdater.shouldRunAutoCheck(MainActivity.this)) {
+                mainHandler.postDelayed(() -> runUpdateCheck(false), 1200L);
             }
         }
 
@@ -852,7 +1073,10 @@ public class MainActivity extends Activity {
                 for (StickerStore.PackRecord p : allPacks) totalStickers += p.userStickers.size();
 
                 JSONObject o = new JSONObject();
-                o.put("appVersion", "3.1.0");
+                o.put("appVersion", GithubUpdater.getInstalledVersionName(MainActivity.this));
+                o.put("appVersionCode", GithubUpdater.getInstalledVersionCode(MainActivity.this));
+                o.put("autoUpdateEnabled", GithubUpdater.isAutoCheckEnabled(MainActivity.this));
+                o.put("repoUrl", GithubUpdater.REPO_RELEASES_URL);
                 o.put("offlineEngine", true);
                 o.put("whatsappInstalled", hasConsumer || hasSmb);
                 o.put("whatsappConsumer", hasConsumer);
@@ -990,6 +1214,87 @@ public class MainActivity extends Activity {
                         startActivity(launch);
                     } catch (Exception ignored) {}
                 }
+            });
+        }
+
+        @JavascriptInterface
+        public String getUpdateConfigJson() {
+            JSONObject o = new JSONObject();
+            try {
+                String curName = GithubUpdater.getInstalledVersionName(MainActivity.this);
+                long curCode = GithubUpdater.getInstalledVersionCode(MainActivity.this);
+                o.put("installedVersion", curName);
+                o.put("installedCode", curCode);
+                o.put("autoUpdateEnabled", GithubUpdater.isAutoCheckEnabled(MainActivity.this));
+                o.put("repoReleasesUrl", GithubUpdater.REPO_RELEASES_URL);
+                GithubUpdater.ReleaseInfo rel = latestRelease;
+                if (rel != null) {
+                    o.put("latestRelease", rel.toJson(curName, curCode));
+                    o.put("cached", GithubUpdater.isCachedApkValidForRelease(MainActivity.this, rel));
+                }
+            } catch (Exception ignored) {}
+            return o.toString();
+        }
+
+        @JavascriptInterface
+        public void checkForUpdates(final boolean manual) {
+            runUpdateCheck(manual);
+        }
+
+        @JavascriptInterface
+        public void startUpdateDownload() {
+            mainHandler.post(MainActivity.this::runUpdateDownload);
+        }
+
+        @JavascriptInterface
+        public void cancelUpdateDownload() {
+            updateDownloadCancelled.set(true);
+        }
+
+        @JavascriptInterface
+        public void installDownloadedUpdate() {
+            mainHandler.post(MainActivity.this::triggerApkInstallOrPermission);
+        }
+
+        @JavascriptInterface
+        public void openUnknownSourcesSettings() {
+            mainHandler.post(() -> {
+                if (Build.VERSION.SDK_INT < 26) {
+                    launchApkInstaller();
+                    return;
+                }
+                pendingInstallAfterPermission = true;
+                try {
+                    Intent intent = new Intent(
+                            Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                            Uri.parse("package:" + getPackageName())
+                    );
+                    startActivityForResult(intent, REQ_UNKNOWN_SOURCES);
+                } catch (Exception e) {
+                    pendingInstallAfterPermission = false;
+                    JSONObject err = baseUpdatePayload("error");
+                    try {
+                        err.put("message", "Abra as configurações do celular e permita instalar apps desconhecidos para o ZapSticker Som.");
+                    } catch (Exception ignored) {}
+                    emitUpdateState(err);
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void setAutoUpdateEnabled(final boolean enabled) {
+            GithubUpdater.setAutoCheckEnabled(MainActivity.this, enabled);
+        }
+
+        @JavascriptInterface
+        public void openExternalUrl(final String url) {
+            if (url == null) return;
+            final String clean = url.trim();
+            if (!clean.startsWith("https://github.com/Advansoftware/zapsticker-som")) return;
+            mainHandler.post(() -> {
+                try {
+                    startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(clean)));
+                } catch (Exception ignored) {}
             });
         }
     }

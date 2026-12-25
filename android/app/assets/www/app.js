@@ -76,7 +76,12 @@
     playingLocalKey: null,
     pendingRenamePackId: null,
     pendingDeleteAction: null,
-    hintTimer: null
+    hintTimer: null,
+    updateState: 'idle',
+    updateInstalledVersion: '3.2.0',
+    updateRelease: null,
+    updateRepoUrl: 'https://github.com/Advansoftware/zapsticker-som/releases',
+    autoUpdateEnabled: true
   };
 
   const el = {
@@ -87,6 +92,8 @@
     headerSub: document.getElementById('header-sub'),
     waStatusChip: document.getElementById('wa-status-chip'),
     waStatusText: document.getElementById('wa-status-text'),
+    btnCheckUpdate: document.getElementById('btn-check-update'),
+    updateHeaderDot: document.getElementById('update-header-dot'),
     btnHeaderBack: document.getElementById('btn-header-back'),
     subviewTitle: document.getElementById('subview-title'),
     btnHeaderPacks: document.getElementById('btn-header-packs'),
@@ -106,6 +113,12 @@
     homeLoadingWrap: document.getElementById('home-loading-wrap'),
     homeLoadingLabel: document.getElementById('home-loading-label'),
     homeLoadingBar: document.getElementById('home-loading-bar'),
+
+    updateBanner: document.getElementById('update-banner'),
+    updateBannerTitle: document.getElementById('update-banner-title'),
+    updateBannerSub: document.getElementById('update-banner-sub'),
+    btnBannerUpdate: document.getElementById('btn-banner-update'),
+    btnBannerDismiss: document.getElementById('btn-banner-dismiss'),
 
     recentSection: document.getElementById('recent-section'),
     recentScroller: document.getElementById('recent-scroller'),
@@ -210,7 +223,22 @@
     dialogConfirmDelete: document.getElementById('dialog-confirm-delete'),
     confirmDeleteTitle: document.getElementById('confirm-delete-title'),
     confirmDeleteMsg: document.getElementById('confirm-delete-msg'),
-    btnConfirmDeleteYes: document.getElementById('btn-confirm-delete-yes')
+    btnConfirmDeleteYes: document.getElementById('btn-confirm-delete-yes'),
+
+    dialogUpdate: document.getElementById('dialog-update'),
+    updateInstalledVer: document.getElementById('update-installed-ver'),
+    updateTargetPill: document.getElementById('update-target-pill'),
+    updateSizePill: document.getElementById('update-size-pill'),
+    updateProgressWrap: document.getElementById('update-progress-wrap'),
+    updateProgressLabel: document.getElementById('update-progress-label'),
+    updateProgressMeta: document.getElementById('update-progress-meta'),
+    updateProgressBar: document.getElementById('update-progress-bar'),
+    updateStatusBox: document.getElementById('update-status-box'),
+    updateNotesWrap: document.getElementById('update-notes-wrap'),
+    updateNotesList: document.getElementById('update-notes-list'),
+    btnUpdatePrimary: document.getElementById('btn-update-primary'),
+    btnUpdateSecondary: document.getElementById('btn-update-secondary'),
+    chkAutoUpdate: document.getElementById('chk-auto-update')
   };
 
   function clamp(v, min, max) {
@@ -245,7 +273,8 @@
     return Boolean(
       el.dialogPackPicker.open ||
       el.dialogRenamePack.open ||
-      el.dialogConfirmDelete.open
+      el.dialogConfirmDelete.open ||
+      el.dialogUpdate.open
     );
   }
 
@@ -300,6 +329,7 @@
   }
 
   window.__handleAndroidBack = () => {
+    if (el.dialogUpdate.open) { el.dialogUpdate.close(); return; }
     if (el.dialogConfirmDelete.open) { el.dialogConfirmDelete.close(); return; }
     if (el.dialogRenamePack.open) { el.dialogRenamePack.close(); return; }
     if (el.dialogPackPicker.open) { el.dialogPackPicker.close(); return; }
@@ -307,7 +337,7 @@
     if (state.view === 'editor' || state.view === 'packs') { switchView('home'); }
   };
 
-  [el.dialogPackPicker, el.dialogRenamePack, el.dialogConfirmDelete].forEach((dlg) => {
+  [el.dialogPackPicker, el.dialogRenamePack, el.dialogConfirmDelete, el.dialogUpdate].forEach((dlg) => {
     dlg.addEventListener('close', () => {
       dlg.returnValue = '';
       updateBackFlag();
@@ -439,14 +469,22 @@
   // APP STATUS & OFFLINE PACKS
   function refreshAppStatus() {
     if (!bridge) {
-      el.waStatusText.textContent = '100% offline';
+      el.waStatusText.textContent = 'Offline';
       return;
     }
     try {
       const info = JSON.parse(bridge.getAppStatusJson() || '{}');
+      if (info.appVersion) {
+        state.updateInstalledVersion = String(info.appVersion);
+        if (el.updateInstalledVer) el.updateInstalledVer.textContent = `v${state.updateInstalledVersion}`;
+      }
+      if (typeof info.autoUpdateEnabled === 'boolean') {
+        state.autoUpdateEnabled = info.autoUpdateEnabled;
+        if (el.chkAutoUpdate) el.chkAutoUpdate.checked = info.autoUpdateEnabled;
+      }
       if (info.whatsappInstalled) {
         el.waStatusChip.classList.remove('is-missing');
-        el.waStatusText.textContent = 'Offline · WA pronto';
+        el.waStatusText.textContent = 'Offline · WA';
       } else {
         el.waStatusChip.classList.add('is-missing');
         el.waStatusText.textContent = 'WA ausente';
@@ -1710,9 +1748,328 @@
     if (typeof fn === 'function') fn();
   });
 
+  // GITHUB SELF-UPDATER UI
+  const DISMISSED_UPDATE_KEY = 'zapsticker_dismissed_update_tag';
+
+  function getDismissedUpdateTag() {
+    try { return localStorage.getItem(DISMISSED_UPDATE_KEY) || ''; } catch (_e) { return ''; }
+  }
+
+  function setDismissedUpdateTag(tag) {
+    try {
+      if (tag) localStorage.setItem(DISMISSED_UPDATE_KEY, tag);
+      else localStorage.removeItem(DISMISSED_UPDATE_KEY);
+    } catch (_e) {}
+  }
+
+  function formatBytesPt(bytes) {
+    const n = Number(bytes) || 0;
+    if (n <= 0) return '';
+    if (n < 1024 * 1024) {
+      return `${Math.round(n / 1024)} KB`;
+    }
+    return `${(n / (1024 * 1024)).toFixed(1).replace('.', ',')} MB`;
+  }
+
+  function setStatusBox(msg, tone) {
+    if (!el.updateStatusBox) return;
+    el.updateStatusBox.textContent = msg || '';
+    el.updateStatusBox.classList.remove('is-success', 'is-warn', 'is-error');
+    if (tone === 'success') el.updateStatusBox.classList.add('is-success');
+    else if (tone === 'warn') el.updateStatusBox.classList.add('is-warn');
+    else if (tone === 'error') el.updateStatusBox.classList.add('is-error');
+  }
+
+  function renderUpdateNotes(rel) {
+    if (!el.updateNotesWrap || !el.updateNotesList) return;
+    el.updateNotesList.textContent = '';
+    const notes = rel && Array.isArray(rel.notes) ? rel.notes.filter(Boolean) : [];
+    if (!notes.length) {
+      el.updateNotesWrap.hidden = true;
+      return;
+    }
+    notes.forEach((line) => {
+      const li = document.createElement('li');
+      li.textContent = String(line);
+      el.updateNotesList.appendChild(li);
+    });
+    el.updateNotesWrap.hidden = false;
+  }
+
+  function openUpdateDialog() {
+    if (!el.dialogUpdate.open) {
+      el.dialogUpdate.showModal();
+      updateBackFlag();
+    }
+  }
+
+  function applyUpdateState(payload) {
+    if (!payload || typeof payload !== 'object') return;
+    const st = String(payload.state || 'idle');
+    state.updateState = st;
+
+    if (payload.installedVersion) {
+      state.updateInstalledVersion = String(payload.installedVersion);
+    }
+    if (payload.repoReleasesUrl) {
+      state.updateRepoUrl = String(payload.repoReleasesUrl);
+    }
+    if (typeof payload.autoUpdateEnabled === 'boolean') {
+      state.autoUpdateEnabled = payload.autoUpdateEnabled;
+      el.chkAutoUpdate.checked = payload.autoUpdateEnabled;
+    }
+    if (payload.release && typeof payload.release === 'object') {
+      state.updateRelease = payload.release;
+    } else if (st === 'up_to_date') {
+      state.updateRelease = null;
+    }
+
+    const rel = state.updateRelease;
+    const tag = rel && rel.tagName ? String(rel.tagName) : '';
+    const hasActionable = Boolean(
+      rel && (st === 'available' || st === 'downloading' || st === 'permission_required' || st === 'ready_to_install' || st === 'cancelled')
+    );
+
+    el.updateInstalledVer.textContent = `v${state.updateInstalledVersion}`;
+    el.btnCheckUpdate.classList.toggle('is-checking', st === 'checking');
+    el.updateHeaderDot.hidden = !hasActionable;
+
+    if (rel && tag) {
+      el.updateTargetPill.textContent = tag;
+      el.updateTargetPill.hidden = false;
+      const sz = formatBytesPt(rel.apkSizeBytes);
+      el.updateSizePill.textContent = sz;
+      el.updateSizePill.hidden = !sz;
+    } else {
+      el.updateTargetPill.hidden = true;
+      el.updateSizePill.hidden = true;
+    }
+
+    renderUpdateNotes(hasActionable ? rel : null);
+
+    // Non-blocking Home banner (kept below hero card)
+    const showBanner = hasActionable && getDismissedUpdateTag() !== tag;
+    if (showBanner) {
+      el.updateBannerTitle.textContent = st === 'ready_to_install'
+        ? `Versão ${tag} pronta p/ instalar`
+        : `Nova versão ${tag} disponível`;
+      const sz = formatBytesPt(rel.apkSizeBytes);
+      el.updateBannerSub.textContent = st === 'downloading'
+        ? 'Baixando atualização do GitHub...'
+        : (sz ? `GitHub · ${sz} · mantém seus packs` : 'GitHub · mantém seus packs salvos');
+      el.btnBannerUpdate.textContent = st === 'ready_to_install' ? 'Instalar' : 'Atualizar';
+      el.updateBanner.hidden = false;
+    } else {
+      el.updateBanner.hidden = true;
+    }
+
+    // Reset progress and buttons before applying state-specific view
+    el.updateProgressWrap.hidden = true;
+    el.updateProgressMeta.textContent = '';
+    el.btnUpdatePrimary.disabled = false;
+    el.btnUpdateSecondary.hidden = true;
+
+    if (st === 'checking') {
+      el.updateProgressWrap.hidden = false;
+      el.updateProgressLabel.textContent = 'Consultando GitHub...';
+      el.updateProgressBar.removeAttribute('value');
+      setStatusBox(payload.message || 'Procurando novos lançamentos em Advansoftware/zapsticker-som...', 'neutral');
+      el.btnUpdatePrimary.disabled = true;
+      el.btnUpdatePrimary.textContent = 'Buscando...';
+    } else if (st === 'up_to_date') {
+      setStatusBox(payload.message || `Você já está na versão mais recente (v${state.updateInstalledVersion}).`, 'success');
+      el.btnUpdatePrimary.textContent = 'Verificar novamente';
+      el.btnUpdateSecondary.hidden = false;
+      el.btnUpdateSecondary.textContent = 'Ver lançamentos no GitHub';
+      announce('Aplicativo atualizado na versão mais recente.');
+    } else if (st === 'available') {
+      const sz = rel ? formatBytesPt(rel.apkSizeBytes) : '';
+      setStatusBox(
+        payload.message || `A versão ${tag}${sz ? ` (${sz})` : ''} está pronta para baixar direto do GitHub.`,
+        'success'
+      );
+      el.btnUpdatePrimary.textContent = sz ? `Baixar e instalar (${sz})` : 'Baixar e instalar';
+      el.btnUpdateSecondary.hidden = false;
+      el.btnUpdateSecondary.textContent = 'Ver no GitHub';
+      if (!payload.manual) {
+        announce(`Nova versão ${tag} disponível para atualização.`);
+      }
+    } else if (st === 'downloading') {
+      const pct = Number(payload.percent);
+      const dl = Number(payload.downloadedBytes) || 0;
+      const tot = Number(payload.totalBytes) || 0;
+      el.updateProgressWrap.hidden = false;
+      el.updateProgressLabel.textContent = payload.message || `Baixando ${tag}...`;
+      if (Number.isFinite(pct) && pct >= 0) {
+        el.updateProgressBar.value = clamp(Math.round(pct), 0, 100);
+        el.updateProgressMeta.textContent = tot > 0
+          ? `${formatBytesPt(dl)} / ${formatBytesPt(tot)}`
+          : `${Math.round(pct)}%`;
+      } else {
+        el.updateProgressBar.removeAttribute('value');
+        el.updateProgressMeta.textContent = formatBytesPt(dl);
+      }
+      setStatusBox('Baixando e verificando a assinatura/integridade (SHA-256) antes de instalar...', 'neutral');
+      el.btnUpdatePrimary.disabled = true;
+      el.btnUpdatePrimary.textContent = Number.isFinite(pct) && pct >= 0 ? `Baixando (${Math.round(pct)}%)...` : 'Baixando...';
+      el.btnUpdateSecondary.hidden = false;
+      el.btnUpdateSecondary.textContent = 'Cancelar download';
+    } else if (st === 'permission_required') {
+      setStatusBox(
+        payload.message || 'Ative "Permitir desta fonte" nas configurações do Android para instalar o APK verificado.',
+        'warn'
+      );
+      el.btnUpdatePrimary.textContent = 'Permitir e instalar';
+      el.btnUpdateSecondary.hidden = false;
+      el.btnUpdateSecondary.textContent = 'Ver no GitHub';
+    } else if (st === 'ready_to_install') {
+      setStatusBox(
+        payload.message || `A versão ${tag} foi baixada e verificada. Toque para abrir o instalador do Android.`,
+        'success'
+      );
+      el.btnUpdatePrimary.textContent = 'Instalar agora';
+      el.btnUpdateSecondary.hidden = false;
+      el.btnUpdateSecondary.textContent = 'Ver no GitHub';
+    } else if (st === 'cancelled') {
+      setStatusBox(payload.message || 'Download cancelado.', 'neutral');
+      el.btnUpdatePrimary.textContent = rel ? 'Baixar novamente' : 'Buscar atualização';
+      el.btnUpdateSecondary.hidden = false;
+      el.btnUpdateSecondary.textContent = 'Ver no GitHub';
+    } else if (st === 'offline') {
+      setStatusBox(
+        payload.message || 'Sem internet para buscar atualizações agora. Você pode continuar criando figurinhas offline normalmente.',
+        'warn'
+      );
+      el.btnUpdatePrimary.textContent = 'Tentar novamente';
+    } else if (st === 'error') {
+      setStatusBox(payload.message || 'Não foi possível verificar ou baixar a atualização agora.', 'error');
+      el.btnUpdatePrimary.textContent = rel ? 'Tentar novamente' : 'Buscar atualização';
+      el.btnUpdateSecondary.hidden = false;
+      el.btnUpdateSecondary.textContent = 'Abrir no GitHub';
+    } else {
+      setStatusBox('Verifique se há uma versão mais nova publicada no GitHub.', 'neutral');
+      el.btnUpdatePrimary.textContent = 'Buscar atualização';
+    }
+  }
+
+  window.__onAppUpdateState = applyUpdateState;
+
+  function hydrateUpdateConfig() {
+    if (!bridge || typeof bridge.getUpdateConfigJson !== 'function') {
+      el.updateInstalledVer.textContent = `v${state.updateInstalledVersion}`;
+      return;
+    }
+    try {
+      const cfg = JSON.parse(bridge.getUpdateConfigJson() || '{}');
+      if (cfg.installedVersion) state.updateInstalledVersion = String(cfg.installedVersion);
+      if (typeof cfg.autoUpdateEnabled === 'boolean') state.autoUpdateEnabled = cfg.autoUpdateEnabled;
+      if (cfg.repoReleasesUrl) state.updateRepoUrl = String(cfg.repoReleasesUrl);
+      el.updateInstalledVer.textContent = `v${state.updateInstalledVersion}`;
+      el.chkAutoUpdate.checked = state.autoUpdateEnabled;
+      if (cfg.latestRelease) {
+        applyUpdateState({
+          state: cfg.cached ? 'ready_to_install' : 'available',
+          manual: false,
+          installedVersion: state.updateInstalledVersion,
+          autoUpdateEnabled: state.autoUpdateEnabled,
+          repoReleasesUrl: state.updateRepoUrl,
+          release: cfg.latestRelease
+        });
+      }
+    } catch (_e) {}
+  }
+
+  el.btnCheckUpdate.addEventListener('click', () => {
+    hapticTick();
+    openUpdateDialog();
+    if (!bridge) {
+      if (state.updateState === 'idle') {
+        setStatusBox('Modo prévia: no app Android, este botão consulta o GitHub e baixa a atualização automaticamente.', 'neutral');
+        el.btnUpdateSecondary.hidden = false;
+        el.btnUpdateSecondary.textContent = 'Ver lançamentos no GitHub';
+      }
+      return;
+    }
+    if (
+      state.updateState !== 'downloading' &&
+      state.updateState !== 'ready_to_install' &&
+      state.updateState !== 'permission_required' &&
+      state.updateState !== 'checking'
+    ) {
+      bridge.checkForUpdates(true);
+    }
+  });
+
+  el.btnBannerUpdate.addEventListener('click', () => {
+    hapticTick();
+    openUpdateDialog();
+    if (bridge && state.updateState === 'ready_to_install') {
+      bridge.installDownloadedUpdate();
+    }
+  });
+
+  el.btnBannerDismiss.addEventListener('click', () => {
+    hapticTick();
+    const tag = state.updateRelease && state.updateRelease.tagName ? String(state.updateRelease.tagName) : '';
+    if (tag) setDismissedUpdateTag(tag);
+    el.updateBanner.hidden = true;
+  });
+
+  el.btnUpdatePrimary.addEventListener('click', () => {
+    hapticTick();
+    if (!bridge) {
+      if (state.updateState === 'available') {
+        applyUpdateState({
+          state: 'downloading',
+          percent: 42,
+          downloadedBytes: 185000,
+          totalBytes: 420000,
+          installedVersion: state.updateInstalledVersion,
+          release: state.updateRelease
+        });
+      }
+      return;
+    }
+    if (state.updateState === 'available' || state.updateState === 'cancelled') {
+      bridge.startUpdateDownload();
+    } else if (state.updateState === 'permission_required') {
+      bridge.openUnknownSourcesSettings();
+    } else if (state.updateState === 'ready_to_install') {
+      bridge.installDownloadedUpdate();
+    } else if (state.updateState === 'error' && state.updateRelease) {
+      bridge.startUpdateDownload();
+    } else {
+      bridge.checkForUpdates(true);
+    }
+  });
+
+  el.btnUpdateSecondary.addEventListener('click', () => {
+    hapticTick();
+    if (state.updateState === 'downloading') {
+      if (bridge) bridge.cancelUpdateDownload();
+      return;
+    }
+    const targetUrl = (state.updateRelease && state.updateRelease.releaseUrl) || state.updateRepoUrl;
+    if (bridge && typeof bridge.openExternalUrl === 'function') {
+      bridge.openExternalUrl(targetUrl);
+    } else {
+      window.open(targetUrl, '_blank', 'noopener,noreferrer');
+    }
+  });
+
+  el.chkAutoUpdate.addEventListener('change', () => {
+    hapticTick();
+    const enabled = Boolean(el.chkAutoUpdate.checked);
+    state.autoUpdateEnabled = enabled;
+    if (bridge && typeof bridge.setAutoUpdateEnabled === 'function') {
+      bridge.setAutoUpdateEnabled(enabled);
+    }
+  });
+
   // BOOT
   refreshAppStatus();
   refreshPacksFromNative();
+  hydrateUpdateConfig();
   if (bridge && typeof bridge.notifyUiReady === 'function') {
     try { bridge.notifyUiReady(); } catch (_e) {}
   }

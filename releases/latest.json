@@ -1,0 +1,16 @@
+{
+  "versionName": "3.2.0",
+  "versionCode": 6,
+  "tagName": "v3.2.0",
+  "title": "ZapSticker Som v3.2.0 — Atualização automática pelo GitHub",
+  "notes": [
+    "Busca atualizações automaticamente no GitHub ao abrir o app",
+    "Botão no topo para verificar atualizações manualmente quando quiser",
+    "Download com barra de progresso, verificação de integridade (SHA-256) e instalação em 1 toque",
+    "Processamento de vídeo e figurinhas continua 100% offline no celular"
+  ],
+  "apkUrl": "https://raw.githubusercontent.com/Advansoftware/zapsticker-som/v3.2.0/releases/ZapStickerSom-v3.2.0.apk",
+  "apkSha256": "767ced92d925472cbbb0858e6899da3eefe8d702ff3a299322b12e0a8496ff2d",
+  "apkSizeBytes": 407425,
+  "releaseUrl": "https://github.com/Advansoftware/zapsticker-som/releases/tag/v3.2.0"
+}
