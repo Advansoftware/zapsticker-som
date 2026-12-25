@@ -81,9 +81,9 @@ final class LocalStickerEngine {
 
     static boolean generateFilmstripJpeg(File videoFile, File outJpeg, double durationSec) {
         MediaMetadataRetriever mmr = new MediaMetadataRetriever();
-        int count = 8;
-        int cellW = 60;
-        int cellH = 56;
+        int count = 10;
+        int cellW = 64;
+        int cellH = 60;
         Bitmap strip = Bitmap.createBitmap(count * cellW, cellH, Bitmap.Config.RGB_565);
         Canvas canvas = new Canvas(strip);
         canvas.drawColor(Color.parseColor("#1A202C"));

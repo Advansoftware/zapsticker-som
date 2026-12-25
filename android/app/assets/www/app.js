@@ -63,6 +63,7 @@
     textStyle: 'meme',
     startTime: 0,
     endTime: 4,
+    wantPlaying: false,
     audioEnabled: true,
     activeTool: null,
     processing: false,
@@ -115,9 +116,11 @@
     editorVideo: document.getElementById('editor-video'),
     previewTopText: document.getElementById('preview-top-text'),
     previewBottomText: document.getElementById('preview-bottom-text'),
+    stagePlayOverlay: document.getElementById('stage-play-overlay'),
     btnStageSound: document.getElementById('btn-stage-sound'),
     stageSoundLabel: document.getElementById('stage-sound-label'),
     stageZoomBadge: document.getElementById('stage-zoom-badge'),
+    stageTimeBadge: document.getElementById('stage-time-badge'),
     gestureHint: document.getElementById('gesture-hint'),
 
     zoomRow: document.getElementById('zoom-row'),
@@ -126,7 +129,9 @@
     btnPreviewSlice: document.getElementById('btn-preview-slice'),
     previewSliceIcon: document.getElementById('preview-slice-icon'),
     previewSliceText: document.getElementById('preview-slice-text'),
+    btnReplaySlice: document.getElementById('btn-replay-slice'),
 
+    trimScrubBadge: document.getElementById('trim-scrub-badge'),
     timelineTrack: document.getElementById('timeline-track'),
     trimFilmstripImg: document.getElementById('trim-filmstrip-img'),
     trimMaskLeft: document.getElementById('trim-mask-left'),
@@ -136,8 +141,13 @@
     trimHandleLeft: document.getElementById('trim-handle-left'),
     trimHandleRight: document.getElementById('trim-handle-right'),
     trimBody: document.getElementById('trim-body'),
-    trimRangeLabel: document.getElementById('trim-range-label'),
     trimDurationPill: document.getElementById('trim-duration-pill'),
+    trimStartVal: document.getElementById('trim-start-val'),
+    trimEndVal: document.getElementById('trim-end-val'),
+    btnStartMinus: document.getElementById('btn-start-minus'),
+    btnStartPlus: document.getElementById('btn-start-plus'),
+    btnEndMinus: document.getElementById('btn-end-minus'),
+    btnEndPlus: document.getElementById('btn-end-plus'),
 
     toolChips: Array.from(document.querySelectorAll('.tool-chip')),
     drawerCaption: document.getElementById('drawer-caption'),
@@ -276,9 +286,9 @@
       el.resultAudioEl.pause();
     } else if (viewName === 'result') {
       el.subviewTitle.textContent = 'Figurinha pronta';
-      el.editorVideo.pause();
+      pausePreview();
     } else {
-      el.editorVideo.pause();
+      pausePreview();
       el.resultAudioEl.pause();
       if (viewName === 'packs') {
         refreshPacksFromNative();
@@ -321,17 +331,17 @@
   el.btnEmptyGoCreate.addEventListener('click', () => { hapticTick(); switchView('home'); });
   el.btnCancelEditor.addEventListener('click', () => {
     hapticTick();
-    el.editorVideo.pause();
+    pausePreview();
     switchView('home');
   });
   el.btnCreateAnother.addEventListener('click', () => { hapticTick(); switchView('home'); });
   el.btnBackToEditor.addEventListener('click', () => {
     hapticTick();
     switchView('editor');
-    playPreviewSlice();
+    playPreviewSlice(true);
   });
 
-  // HOME NATIVE MEDIA PICKERS
+  // HOME NATIVE MEDIA PICKERS & INCOMING TIKTOK/GALLERY SHARES
   el.btnPickVideo.addEventListener('click', () => {
     hapticTick();
     clearError();
@@ -350,6 +360,18 @@
     hapticTick();
     clearError();
     if (!bridge) {
+      if (location.hostname === 'localhost' || location.hostname === '127.0.0.1') {
+        window.__onLocalVideoReady({
+          ok: true,
+          videoUrl: '/defaults/demo_sample.mp4',
+          duration: 4.0,
+          width: 480,
+          height: 480,
+          hasAudio: true,
+          title: 'Exemplo'
+        });
+        return;
+      }
       showError('Abra este app no Android para testar o exemplo offline.');
       return;
     }
@@ -358,6 +380,15 @@
     el.homeLoadingBar.removeAttribute('value');
     bridge.loadDemoVideo();
   });
+
+  window.__onSharedVideoLoading = () => {
+    clearError();
+    pausePreview();
+    switchView('home');
+    el.homeLoadingWrap.hidden = false;
+    el.homeLoadingLabel.textContent = 'Abrindo vídeo compartilhado...';
+    el.homeLoadingBar.removeAttribute('value');
+  };
 
   window.__onLocalVideoReady = (info) => {
     el.homeLoadingWrap.hidden = true;
@@ -376,8 +407,21 @@
     resetEditorControls();
     switchView('editor');
 
+    clearSeekState();
+    el.editorVideo.onloadedmetadata = () => {
+      const realDur = el.editorVideo.duration;
+      if (Number.isFinite(realDur) && realDur > 0.25) {
+        state.duration = Number(realDur.toFixed(2));
+        state.endTime = Number(Math.min(state.duration, MAX_CLIP_SEC).toFixed(2));
+        if (state.startTime >= state.endTime) state.startTime = 0;
+        renderTrimmerUI();
+      }
+      updatePlayheadAt(state.startTime);
+      playPreviewSlice(true);
+    };
     el.editorVideo.src = info.videoUrl;
-    el.editorVideo.onloadedmetadata = () => playPreviewSlice();
+    el.editorVideo.load();
+
     if (info.filmstripUrl) {
       el.trimFilmstripImg.src = info.filmstripUrl;
       el.trimFilmstripImg.hidden = false;
@@ -386,6 +430,10 @@
     }
     updateStageTransform();
     renderTrimmerUI();
+    updatePlayheadAt(0);
+    if (info.shared) {
+      announce('Vídeo compartilhado aberto para recorte.');
+    }
   };
 
   // APP STATUS & OFFLINE PACKS
@@ -737,40 +785,208 @@
     updateSoundUI();
   });
 
-  function setSlicePlayingUi(playing) {
-    el.previewSliceIcon.textContent = playing ? '❚❚' : '▶';
-    el.previewSliceText.textContent = playing ? 'Pausar' : 'Ver o trecho';
+  let seekBusy = false;
+  let pendingSeekSec = null;
+  let seekWatchdog = null;
+  let rafId = 0;
+  let trimDrag = null;
+
+  function formatClockTenths(sec) {
+    const safe = Math.max(0, Number(sec) || 0);
+    const totalTenths = Math.round(safe * 10);
+    const mins = Math.floor(totalTenths / 600);
+    const remTenths = totalTenths % 600;
+    const secs = Math.floor(remTenths / 10);
+    const tenths = remTenths % 10;
+    return `${mins}:${String(secs).padStart(2, '0')},${tenths}`;
   }
 
-  function playPreviewSlice() {
-    el.editorVideo.muted = !state.audioEnabled;
+  function updatePlayheadAt(sec) {
+    const total = Math.max(0.2, state.duration);
+    const cur = clamp(Number(sec) || 0, 0, total);
+    const pct = clamp((cur / total) * 100, 0, 100);
+    el.trimPlayhead.style.insetInlineStart = `${pct.toFixed(2)}%`;
+    if (el.stageTimeBadge) {
+      el.stageTimeBadge.textContent = formatClockTenths(cur);
+    }
+  }
+
+  function clearSeekState() {
+    seekBusy = false;
+    pendingSeekSec = null;
+    clearTimeout(seekWatchdog);
+  }
+
+  function seekVideoTo(targetSec) {
+    const vidDur = Number.isFinite(el.editorVideo.duration) && el.editorVideo.duration > 0.2
+      ? el.editorVideo.duration
+      : state.duration;
+    const clamped = clamp(Number(targetSec) || 0, 0, Math.max(0, vidDur - 0.02));
+    updatePlayheadAt(clamped);
+
+    if (el.editorVideo.readyState < 1) {
+      pendingSeekSec = clamped;
+      return;
+    }
+    if (seekBusy || el.editorVideo.seeking) {
+      pendingSeekSec = clamped;
+      return;
+    }
+
+    seekBusy = true;
+    pendingSeekSec = null;
+    clearTimeout(seekWatchdog);
+    seekWatchdog = setTimeout(() => {
+      seekBusy = false;
+      if (pendingSeekSec !== null) {
+        const next = pendingSeekSec;
+        pendingSeekSec = null;
+        seekVideoTo(next);
+      }
+    }, 180);
+
+    try {
+      el.editorVideo.currentTime = clamped;
+    } catch (_e) {
+      clearSeekState();
+    }
+  }
+
+  el.editorVideo.addEventListener('seeked', () => {
+    clearTimeout(seekWatchdog);
+    seekBusy = false;
+    updatePlayheadAt(el.editorVideo.currentTime);
+    if (pendingSeekSec !== null) {
+      const next = pendingSeekSec;
+      pendingSeekSec = null;
+      seekVideoTo(next);
+    }
+  });
+
+  function stopPlayheadLoop() {
+    if (rafId) {
+      cancelAnimationFrame(rafId);
+      rafId = 0;
+    }
+  }
+
+  function tickPlayhead() {
+    rafId = 0;
+    if (state.view !== 'editor' || !state.wantPlaying || el.editorVideo.paused) return;
+    const cur = el.editorVideo.currentTime;
+    updatePlayheadAt(cur);
+    if (!trimDrag && !seekBusy && cur >= state.endTime - 0.03) {
+      seekVideoTo(state.startTime);
+    }
+    rafId = requestAnimationFrame(tickPlayhead);
+  }
+
+  function startPlayheadLoop() {
+    stopPlayheadLoop();
+    rafId = requestAnimationFrame(tickPlayhead);
+  }
+
+  function setSlicePlayingUi(playing) {
+    el.btnPreviewSlice.setAttribute('aria-pressed', String(playing));
+    el.previewSliceIcon.textContent = playing ? '❚❚' : '▶';
+    el.previewSliceText.textContent = playing ? 'Pausar' : 'Reproduzir';
+    if (el.stagePlayOverlay) {
+      el.stagePlayOverlay.hidden = playing;
+    }
+  }
+
+  function pausePreview() {
+    state.wantPlaying = false;
+    stopPlayheadLoop();
+    el.editorVideo.pause();
+    setSlicePlayingUi(false);
+  }
+
+  function playPreviewSlice(fromStart = false) {
+    state.wantPlaying = true;
+    const soundActive = state.audioEnabled && (state.hasAudio || state.hasCustomAudio);
+    el.editorVideo.muted = !soundActive;
     el.editorVideo.playbackRate = state.speed;
-    try { el.editorVideo.currentTime = state.startTime; } catch (_e) {}
-    el.editorVideo.play().then(() => setSlicePlayingUi(true)).catch(() => setSlicePlayingUi(false));
+
+    const cur = el.editorVideo.currentTime || 0;
+    if (fromStart || cur >= state.endTime - 0.06 || cur < state.startTime - 0.25) {
+      seekVideoTo(state.startTime);
+    }
+
+    el.editorVideo.play()
+      .then(() => {
+        if (!state.wantPlaying) {
+          el.editorVideo.pause();
+          setSlicePlayingUi(false);
+          return;
+        }
+        setSlicePlayingUi(true);
+        startPlayheadLoop();
+      })
+      .catch(() => {
+        state.wantPlaying = false;
+        setSlicePlayingUi(false);
+      });
+  }
+
+  function togglePreviewPlay() {
+    if (!el.editorVideo.paused || state.wantPlaying) {
+      pausePreview();
+    } else {
+      playPreviewSlice(false);
+    }
   }
 
   el.btnPreviewSlice.addEventListener('click', () => {
     hapticTick();
-    if (el.editorVideo.paused) playPreviewSlice();
-    else {
-      el.editorVideo.pause();
+    togglePreviewPlay();
+  });
+
+  if (el.btnReplaySlice) {
+    el.btnReplaySlice.addEventListener('click', () => {
+      hapticTick();
+      seekVideoTo(state.startTime);
+      playPreviewSlice(true);
+    });
+  }
+
+  el.editorVideo.addEventListener('timeupdate', () => {
+    if (state.view !== 'editor') return;
+    const cur = el.editorVideo.currentTime;
+    if (!trimDrag) {
+      updatePlayheadAt(cur);
+    }
+    if (!trimDrag && state.wantPlaying && !el.editorVideo.paused && !seekBusy && cur >= state.endTime - 0.03) {
+      seekVideoTo(state.startTime);
+    }
+  });
+
+  el.editorVideo.addEventListener('ended', () => {
+    if (state.view === 'editor' && state.wantPlaying && !trimDrag) {
+      clearSeekState();
+      try { el.editorVideo.currentTime = state.startTime; } catch (_e) {}
+      el.editorVideo.play()
+        .then(() => {
+          setSlicePlayingUi(true);
+          startPlayheadLoop();
+        })
+        .catch(() => {
+          state.wantPlaying = false;
+          setSlicePlayingUi(false);
+        });
+    } else {
       setSlicePlayingUi(false);
     }
   });
 
-  el.editorVideo.addEventListener('timeupdate', () => {
-    const total = Math.max(0.2, state.duration);
-    const cur = el.editorVideo.currentTime;
-    if (cur >= state.endTime || cur < state.startTime - 0.15) {
-      el.editorVideo.currentTime = state.startTime;
-      if (!el.editorVideo.paused) el.editorVideo.play().catch(() => {});
-    }
-    const pct = clamp((el.editorVideo.currentTime / total) * 100, 0, 100);
-    el.trimPlayhead.style.insetInlineStart = `${pct.toFixed(2)}%`;
+  el.editorVideo.addEventListener('pause', () => {
+    stopPlayheadLoop();
+    if (!state.wantPlaying) setSlicePlayingUi(false);
   });
-
-  el.editorVideo.addEventListener('pause', () => setSlicePlayingUi(false));
-  el.editorVideo.addEventListener('play', () => setSlicePlayingUi(true));
+  el.editorVideo.addEventListener('play', () => {
+    setSlicePlayingUi(true);
+    startPlayheadLoop();
+  });
 
   function updateStageTransform() {
     const isCover = state.fitMode === 'cover';
@@ -802,8 +1018,13 @@
 
   const activePointers = new Map();
   let gestureBase = null;
+  let stageTapCandidate = null;
 
   function initGesture() {
+    if (state.fitMode !== 'cover') {
+      gestureBase = null;
+      return;
+    }
     const pts = Array.from(activePointers.values());
     const size = el.stickerStage.clientWidth || 300;
     if (pts.length === 1) {
@@ -826,23 +1047,38 @@
   }
 
   el.stickerStage.addEventListener('pointerdown', (e) => {
-    if (state.fitMode !== 'cover' || e.target.closest('button')) return;
+    if (e.target.closest('button')) return;
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
     el.stickerStage.setPointerCapture(e.pointerId);
     activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
-    el.stickerStage.classList.add('is-dragging');
+    if (activePointers.size === 1) {
+      stageTapCandidate = { id: e.pointerId, x: e.clientX, y: e.clientY, moved: false };
+    } else {
+      stageTapCandidate = null;
+    }
     el.gestureHint.classList.add('is-faded');
     initGesture();
   });
 
   el.stickerStage.addEventListener('pointermove', (e) => {
-    if (!activePointers.has(e.pointerId) || !gestureBase) return;
+    if (!activePointers.has(e.pointerId)) return;
     activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (stageTapCandidate && stageTapCandidate.id === e.pointerId) {
+      if (Math.hypot(e.clientX - stageTapCandidate.x, e.clientY - stageTapCandidate.y) >= 7) {
+        stageTapCandidate.moved = true;
+      }
+    }
+    if (!gestureBase || state.fitMode !== 'cover') return;
+
     const pts = Array.from(activePointers.values());
     if (pts.length === 1 && gestureBase.mode === 'pan') {
+      if (stageTapCandidate && !stageTapCandidate.moved) return;
+      el.stickerStage.classList.add('is-dragging');
       state.panX = clamp(gestureBase.panX - (pts[0].x - gestureBase.x) / (gestureBase.size * 0.44), -1, 1);
       state.panY = clamp(gestureBase.panY - (pts[0].y - gestureBase.y) / (gestureBase.size * 0.44), -1, 1);
       updateStageTransform();
     } else if (pts.length >= 2 && gestureBase.mode === 'pinch') {
+      el.stickerStage.classList.add('is-dragging');
       const d = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
       state.zoom = clamp(Number((gestureBase.zoom * (d / gestureBase.dist)).toFixed(2)), 1, 3);
       el.rangeZoom.value = String(state.zoom);
@@ -854,11 +1090,19 @@
     }
   });
 
-  ['pointerup', 'pointercancel'].forEach((evt) => {
+  ['pointerup', 'pointercancel', 'lostpointercapture'].forEach((evt) => {
     el.stickerStage.addEventListener(evt, (e) => {
+      const wasTap = evt === 'pointerup' && stageTapCandidate && stageTapCandidate.id === e.pointerId && !stageTapCandidate.moved;
+      if (stageTapCandidate && stageTapCandidate.id === e.pointerId) {
+        stageTapCandidate = null;
+      }
       activePointers.delete(e.pointerId);
       if (activePointers.size === 0) el.stickerStage.classList.remove('is-dragging');
       initGesture();
+      if (wasTap) {
+        hapticTick();
+        togglePreviewPlay();
+      }
     });
   });
 
@@ -879,7 +1123,7 @@
       el.editorVideo.playbackRate = state.speed;
       const maxSpan = getMaxSourceSlice();
       if (state.endTime - state.startTime > maxSpan) {
-        state.endTime = Math.min(state.duration, state.startTime + maxSpan);
+        state.endTime = Number(Math.min(state.duration, state.startTime + maxSpan).toFixed(2));
       }
       renderTrimmerUI();
     });
@@ -920,14 +1164,9 @@
     });
   });
 
-  // TRIMMER
+  // FLUID PRECISION TRIMMER
   function getMaxSourceSlice() {
     return Math.min(state.duration, Number((MAX_CLIP_SEC * state.speed).toFixed(2)));
-  }
-
-  function formatClock(sec) {
-    const s = Math.max(0, Math.round(sec));
-    return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
   }
 
   function renderTrimmerUI() {
@@ -941,41 +1180,133 @@
     el.trimMaskLeft.style.inlineSize = `${leftPct.toFixed(2)}%`;
     el.trimMaskRight.style.inlineSize = `${rightPct.toFixed(2)}%`;
 
-    const outSec = (state.endTime - state.startTime) / state.speed;
-    el.trimRangeLabel.textContent = `${formatClock(state.startTime)} → ${formatClock(state.endTime)}`;
+    const outSec = Math.max(0.1, (state.endTime - state.startTime) / state.speed);
     el.trimDurationPill.textContent = `${outSec.toFixed(1).replace('.', ',')} s`;
+    if (el.trimStartVal) el.trimStartVal.textContent = formatClockTenths(state.startTime);
+    if (el.trimEndVal) el.trimEndVal.textContent = formatClockTenths(state.endTime);
   }
 
-  let trimDrag = null;
-  function beginTrim(e, role) {
-    e.stopPropagation();
-    e.currentTarget.setPointerCapture(e.pointerId);
-    trimDrag = { role, startX: e.clientX, trackW: el.timelineTrack.clientWidth || 300, initStart: state.startTime, initEnd: state.endTime };
+  function showScrubBadge(text) {
+    if (!el.trimScrubBadge) return;
+    el.trimScrubBadge.textContent = text;
+    el.trimScrubBadge.hidden = false;
   }
+
+  function hideScrubBadge() {
+    if (el.trimScrubBadge) el.trimScrubBadge.hidden = true;
+  }
+
+  function beginTrim(e, requestedRole) {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    e.stopPropagation();
+    const target = e.currentTarget;
+    target.setPointerCapture(e.pointerId);
+
+    const wasPlaying = state.wantPlaying && !el.editorVideo.paused;
+    pausePreview();
+
+    const span = state.endTime - state.startTime;
+    let role = requestedRole;
+    if (role === 'move' && state.duration - span <= 0.05) {
+      role = 'scrub';
+    }
+
+    const rect = el.timelineTrack.getBoundingClientRect();
+    const trackW = rect.width || el.timelineTrack.clientWidth || 300;
+    const pointerSec = clamp(((e.clientX - rect.left) / trackW) * state.duration, 0, state.duration);
+
+    trimDrag = {
+      pointerId: e.pointerId,
+      target,
+      role,
+      wasPlaying,
+      moved: false,
+      startX: e.clientX,
+      rectLeft: rect.left,
+      trackW,
+      initStart: state.startTime,
+      initEnd: state.endTime,
+      initPlayhead: clamp(el.editorVideo.currentTime || state.startTime, state.startTime, state.endTime)
+    };
+
+    if (role === 'left') {
+      showScrubBadge(`Início · ${formatClockTenths(state.startTime)}`);
+      seekVideoTo(state.startTime);
+    } else if (role === 'right') {
+      showScrubBadge(`Fim · ${formatClockTenths(state.endTime)}`);
+      seekVideoTo(Math.max(state.startTime, state.endTime - 0.03));
+    } else if (role === 'scrub') {
+      const t = clamp(pointerSec, state.startTime, state.endTime);
+      trimDrag.initPlayhead = t;
+      showScrubBadge(`Prévia · ${formatClockTenths(t)}`);
+      seekVideoTo(t);
+    } else {
+      showScrubBadge(`${formatClockTenths(state.startTime)} → ${formatClockTenths(state.endTime)}`);
+    }
+  }
+
   function moveTrim(e) {
-    if (!trimDrag) return;
+    if (!trimDrag || e.pointerId !== trimDrag.pointerId) return;
+    if (Math.abs(e.clientX - trimDrag.startX) >= 4) {
+      trimDrag.moved = true;
+    }
     const total = state.duration;
     const maxSpan = getMaxSourceSlice();
     const minSpan = Math.min(MIN_CLIP_SEC, total);
     const delta = ((e.clientX - trimDrag.startX) / trimDrag.trackW) * total;
+
     if (trimDrag.role === 'move') {
       const span = trimDrag.initEnd - trimDrag.initStart;
       const ns = clamp(trimDrag.initStart + delta, 0, Math.max(0, total - span));
       state.startTime = Number(ns.toFixed(2));
       state.endTime = Number((ns + span).toFixed(2));
-      try { el.editorVideo.currentTime = state.startTime; } catch (_e) {}
+      renderTrimmerUI();
+      showScrubBadge(`${formatClockTenths(state.startTime)} → ${formatClockTenths(state.endTime)}`);
+      seekVideoTo(state.startTime);
     } else if (trimDrag.role === 'left') {
-      state.startTime = Number(clamp(trimDrag.initStart + delta, Math.max(0, trimDrag.initEnd - maxSpan), Math.max(0, trimDrag.initEnd - minSpan)).toFixed(2));
-      try { el.editorVideo.currentTime = state.startTime; } catch (_e) {}
-    } else {
-      state.endTime = Number(clamp(trimDrag.initEnd + delta, Math.min(total, trimDrag.initStart + minSpan), Math.min(total, trimDrag.initStart + maxSpan)).toFixed(2));
+      const minStart = Math.max(0, trimDrag.initEnd - maxSpan);
+      const maxStart = Math.max(0, trimDrag.initEnd - minSpan);
+      state.startTime = Number(clamp(trimDrag.initStart + delta, minStart, maxStart).toFixed(2));
+      renderTrimmerUI();
+      showScrubBadge(`Início · ${formatClockTenths(state.startTime)}`);
+      seekVideoTo(state.startTime);
+    } else if (trimDrag.role === 'right') {
+      const minEnd = Math.min(total, trimDrag.initStart + minSpan);
+      const maxEnd = Math.min(total, trimDrag.initStart + maxSpan);
+      state.endTime = Number(clamp(trimDrag.initEnd + delta, minEnd, maxEnd).toFixed(2));
+      renderTrimmerUI();
+      showScrubBadge(`Fim · ${formatClockTenths(state.endTime)}`);
+      seekVideoTo(Math.max(state.startTime, state.endTime - 0.03));
+    } else if (trimDrag.role === 'scrub') {
+      const t = Number(clamp(trimDrag.initPlayhead + delta, state.startTime, state.endTime).toFixed(2));
+      showScrubBadge(`Prévia · ${formatClockTenths(t)}`);
+      seekVideoTo(t);
     }
-    renderTrimmerUI();
   }
-  function endTrim() {
-    if (!trimDrag) return;
+
+  function endTrim(e) {
+    if (!trimDrag || (e && e.pointerId !== undefined && e.pointerId !== trimDrag.pointerId)) return;
+    const finished = trimDrag;
     trimDrag = null;
-    playPreviewSlice();
+    hideScrubBadge();
+
+    if (!finished.moved && (finished.role === 'move' || finished.role === 'scrub')) {
+      const tappedSec = clamp(((e.clientX - finished.rectLeft) / finished.trackW) * state.duration, state.startTime, state.endTime);
+      seekVideoTo(tappedSec);
+      if (finished.wasPlaying) playPreviewSlice(false);
+      return;
+    }
+
+    if (finished.wasPlaying) {
+      if (finished.role === 'right') {
+        seekVideoTo(Math.max(state.startTime, state.endTime - 1.4));
+        playPreviewSlice(false);
+      } else if (finished.role === 'scrub') {
+        playPreviewSlice(false);
+      } else {
+        playPreviewSlice(true);
+      }
+    }
   }
 
   el.trimBody.addEventListener('pointerdown', (e) => beginTrim(e, 'move'));
@@ -985,6 +1316,79 @@
     n.addEventListener('pointermove', moveTrim);
     n.addEventListener('pointerup', endTrim);
     n.addEventListener('pointercancel', endTrim);
+    n.addEventListener('lostpointercapture', endTrim);
+  });
+
+  // Tapping outside the trim window on the dimmed filmstrip jumps the nearest cut handle cleanly
+  el.timelineTrack.addEventListener('pointerdown', (e) => {
+    if (e.target.closest('#trim-window')) return;
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    hapticTick();
+    const rect = el.timelineTrack.getBoundingClientRect();
+    const trackW = rect.width || 300;
+    const tappedSec = Number(clamp(((e.clientX - rect.left) / trackW) * state.duration, 0, state.duration).toFixed(2));
+    const maxSpan = getMaxSourceSlice();
+    const minSpan = Math.min(MIN_CLIP_SEC, state.duration);
+    pausePreview();
+
+    if (tappedSec < state.startTime) {
+      state.startTime = tappedSec;
+      if (state.endTime - state.startTime > maxSpan) {
+        state.endTime = Number(Math.min(state.duration, state.startTime + maxSpan).toFixed(2));
+      }
+      renderTrimmerUI();
+      seekVideoTo(state.startTime);
+    } else if (tappedSec > state.endTime) {
+      state.endTime = tappedSec;
+      if (state.endTime - state.startTime > maxSpan) {
+        state.startTime = Number(Math.max(0, state.endTime - maxSpan).toFixed(2));
+      }
+      if (state.endTime - state.startTime < minSpan) {
+        state.startTime = Number(Math.max(0, state.endTime - minSpan).toFixed(2));
+      }
+      renderTrimmerUI();
+      seekVideoTo(Math.max(state.startTime, state.endTime - 0.03));
+    }
+  });
+
+  function nudgeStart(delta) {
+    hapticTick();
+    pausePreview();
+    const maxSpan = getMaxSourceSlice();
+    const minSpan = Math.min(MIN_CLIP_SEC, state.duration);
+    const minStart = Math.max(0, state.endTime - maxSpan);
+    const maxStart = Math.max(0, state.endTime - minSpan);
+    state.startTime = Number(clamp(state.startTime + delta, minStart, maxStart).toFixed(2));
+    renderTrimmerUI();
+    seekVideoTo(state.startTime);
+    announce(`Início em ${formatClockTenths(state.startTime)}`);
+  }
+
+  function nudgeEnd(delta) {
+    hapticTick();
+    pausePreview();
+    const maxSpan = getMaxSourceSlice();
+    const minSpan = Math.min(MIN_CLIP_SEC, state.duration);
+    const minEnd = Math.min(state.duration, state.startTime + minSpan);
+    const maxEnd = Math.min(state.duration, state.startTime + maxSpan);
+    state.endTime = Number(clamp(state.endTime + delta, minEnd, maxEnd).toFixed(2));
+    renderTrimmerUI();
+    seekVideoTo(Math.max(state.startTime, state.endTime - 0.03));
+    announce(`Fim em ${formatClockTenths(state.endTime)}`);
+  }
+
+  if (el.btnStartMinus) el.btnStartMinus.addEventListener('click', () => nudgeStart(-0.1));
+  if (el.btnStartPlus) el.btnStartPlus.addEventListener('click', () => nudgeStart(0.1));
+  if (el.btnEndMinus) el.btnEndMinus.addEventListener('click', () => nudgeEnd(-0.1));
+  if (el.btnEndPlus) el.btnEndPlus.addEventListener('click', () => nudgeEnd(0.1));
+
+  el.trimHandleLeft.addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowLeft') { e.preventDefault(); nudgeStart(-0.1); }
+    else if (e.key === 'ArrowRight') { e.preventDefault(); nudgeStart(0.1); }
+  });
+  el.trimHandleRight.addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowLeft') { e.preventDefault(); nudgeEnd(-0.1); }
+    else if (e.key === 'ArrowRight') { e.preventDefault(); nudgeEnd(0.1); }
   });
 
   // NATIVE AUDIO PICKER & MIC RECORDING
@@ -1309,4 +1713,7 @@
   // BOOT
   refreshAppStatus();
   refreshPacksFromNative();
+  if (bridge && typeof bridge.notifyUiReady === 'function') {
+    try { bridge.notifyUiReady(); } catch (_e) {}
+  }
 })();

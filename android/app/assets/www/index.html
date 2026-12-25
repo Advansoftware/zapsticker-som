@@ -77,7 +77,7 @@
 
         <h1 class="hero-title">Crie figurinhas com som pro WhatsApp</h1>
         <p class="hero-subtitle">
-          Tudo processado direto no seu celular, sem internet e sem servidor. Recorte até 9,5s e atualize seu pack no WhatsApp na hora.
+          Escolha da galeria, grave na hora ou compartilhe um vídeo baixado do TikTok direto para cá — tudo 100% offline no celular.
         </p>
 
         <div class="hero-actions">
@@ -130,8 +130,8 @@
     <section id="view-editor" class="app-view" hidden>
       <form id="editor-form" class="editor-stack">
         <div class="stage-wrapper">
-          <div id="sticker-stage" class="sticker-stage is-cover shape-rounded" aria-label="Área da figurinha. Arraste com um dedo ou faça pinça com dois dedos para enquadrar.">
-            <video id="editor-video" class="stage-video" width="512" height="512" playsinline></video>
+          <div id="sticker-stage" class="sticker-stage is-cover shape-rounded" aria-label="Área da figurinha. Toque para pausar ou reproduzir; arraste ou faça pinça para enquadrar.">
+            <video id="editor-video" class="stage-video" width="512" height="512" preload="auto" playsinline></video>
 
             <div class="alignment-grid" aria-hidden="true">
               <span></span><span></span><span></span>
@@ -143,6 +143,12 @@
               <div id="preview-top-text" class="live-caption style-meme"></div>
               <div id="preview-bottom-text" class="live-caption style-meme"></div>
             </div>
+
+            <span id="stage-play-overlay" class="stage-play-overlay" aria-hidden="true" hidden>
+              <svg viewBox="0 0 24 24" width="26" height="26" fill="currentColor">
+                <polygon points="7 4 21 12 7 20 7 4"/>
+              </svg>
+            </span>
 
             <button type="button" id="btn-stage-sound" class="stage-pill pill-top-right" aria-pressed="true" aria-label="Ativar ou desativar som">
               <span aria-hidden="true">
@@ -156,9 +162,10 @@
             </button>
 
             <span id="stage-zoom-badge" class="stage-pill pill-top-left tabular" hidden>1,0×</span>
+            <span id="stage-time-badge" class="stage-pill pill-bottom-left tabular">0:00,0</span>
 
             <div id="gesture-hint" class="gesture-hint" aria-hidden="true">
-              Arraste ou faça pinça para ajustar
+              Toque p/ pausar · Arraste p/ enquadrar
             </div>
           </div>
         </div>
@@ -203,31 +210,61 @@
             </div>
           </div>
 
-          <div class="center-row">
-            <button type="button" id="btn-preview-slice" class="btn-preview-pill">
-              <span id="preview-slice-icon" aria-hidden="true">▶</span>
-              <span id="preview-slice-text">Ver o trecho</span>
-            </button>
-          </div>
-
-          <!-- Native JPEG Filmstrip Trimmer -->
+          <!-- Fluid Playback & Precision Filmstrip Trimmer -->
           <div class="trimmer-section">
-            <div id="timeline-track" class="timeline-track" aria-label="Selecionar trecho do vídeo">
-              <img id="trim-filmstrip-img" class="trim-filmstrip" src="data:image/gif;base64,R0lGODlhAQABAAAAACw=" alt="" aria-hidden="true">
-              <div id="trim-mask-left" class="trim-mask mask-left" aria-hidden="true"></div>
-              <div id="trim-mask-right" class="trim-mask mask-right" aria-hidden="true"></div>
-              <div id="trim-playhead" class="trim-playhead" aria-hidden="true"></div>
+            <div class="playback-bar">
+              <button type="button" id="btn-preview-slice" class="btn-preview-pill" aria-pressed="false">
+                <span id="preview-slice-icon" aria-hidden="true">▶</span>
+                <span id="preview-slice-text">Reproduzir</span>
+              </button>
 
-              <div id="trim-window" class="trim-window">
-                <button type="button" id="trim-handle-left" class="trim-handle is-left" aria-label="Ajustar início do corte"></button>
-                <div id="trim-body" class="trim-body" aria-label="Mover posição do corte"></div>
-                <button type="button" id="trim-handle-right" class="trim-handle is-right" aria-label="Ajustar fim do corte"></button>
+              <button type="button" id="btn-replay-slice" class="btn-replay-pill" aria-label="Voltar ao início do corte e reproduzir">
+                <span aria-hidden="true">↺</span>
+                <span>Do início</span>
+              </button>
+
+              <span id="trim-duration-pill" class="trim-dur-pill tabular">4,0 s</span>
+            </div>
+
+            <div class="timeline-wrap">
+              <span id="trim-scrub-badge" class="trim-scrub-badge tabular" hidden>Início · 0:00,0</span>
+
+              <div id="timeline-track" class="timeline-track" aria-label="Selecionar início e fim do corte no vídeo">
+                <img id="trim-filmstrip-img" class="trim-filmstrip" src="data:image/gif;base64,R0lGODlhAQABAAAAACw=" alt="" aria-hidden="true">
+                <div id="trim-mask-left" class="trim-mask mask-left" aria-hidden="true"></div>
+                <div id="trim-mask-right" class="trim-mask mask-right" aria-hidden="true"></div>
+                <div id="trim-playhead" class="trim-playhead" aria-hidden="true"></div>
+
+                <div id="trim-window" class="trim-window">
+                  <button type="button" id="trim-handle-left" class="trim-handle is-left" aria-label="Arrastar início do corte"></button>
+                  <div id="trim-body" class="trim-body" aria-label="Arrastar janela ou agulha do vídeo"></div>
+                  <button type="button" id="trim-handle-right" class="trim-handle is-right" aria-label="Arrastar fim do corte"></button>
+                </div>
               </div>
             </div>
 
-            <div class="trim-meta-row">
-              <span id="trim-range-label" class="trim-range tabular">0:00 → 0:05</span>
-              <span id="trim-duration-pill" class="trim-dur-pill tabular">5,0 s</span>
+            <div class="trim-fine-row">
+              <div class="fine-box">
+                <div class="fine-head">
+                  <span class="fine-label">Início</span>
+                  <strong id="trim-start-val" class="fine-val tabular">0:00,0</strong>
+                </div>
+                <div class="fine-btns">
+                  <button type="button" id="btn-start-minus" class="fine-step-btn" aria-label="Recuar início em 0,1 segundo">−0,1s</button>
+                  <button type="button" id="btn-start-plus" class="fine-step-btn" aria-label="Avançar início em 0,1 segundo">+0,1s</button>
+                </div>
+              </div>
+
+              <div class="fine-box">
+                <div class="fine-head">
+                  <span class="fine-label">Fim</span>
+                  <strong id="trim-end-val" class="fine-val tabular">0:04,0</strong>
+                </div>
+                <div class="fine-btns">
+                  <button type="button" id="btn-end-minus" class="fine-step-btn" aria-label="Recuar fim em 0,1 segundo">−0,1s</button>
+                  <button type="button" id="btn-end-plus" class="fine-step-btn" aria-label="Avançar fim em 0,1 segundo">+0,1s</button>
+                </div>
+              </div>
             </div>
           </div>
 

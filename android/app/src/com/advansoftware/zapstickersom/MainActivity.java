@@ -4,6 +4,7 @@ import android.Manifest;
 import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.content.ActivityNotFoundException;
+import android.content.ClipData;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.database.Cursor;
@@ -34,10 +35,10 @@ import java.io.ByteArrayInputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
-import java.io.FilterInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -45,10 +46,11 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 /**
- * 100% offline Android host for ZapSticker Som v3.0.1:
+ * 100% offline Android host for ZapSticker Som v3.1.0:
  * - Zero internet / zero cloud backend required
+ * - Receives shared videos directly from TikTok, Instagram, Kwai, WhatsApp & Gallery (ACTION_SEND / VIEW)
  * - Native video/audio pickers, camera capture & MediaRecorder AAC mic dubbing
- * - Serves bundled UI, local working video/filmstrip, draft outputs & saved packs over virtual HTTPS origin
+ * - Chromium AndroidStreamReaderURLLoader-safe local media streaming + Blob fast-path for freeze-free trimming
  * - Keeps pack identifiers immutable and bumps image_data_version so WhatsApp updates packs in-place without duplicating
  */
 public class MainActivity extends Activity {
@@ -64,11 +66,14 @@ public class MainActivity extends Activity {
 
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
+    private final Object pendingVideoLock = new Object();
 
     private WebView webView;
     private FrameLayout rootLayout;
     private MediaRecorder micRecorder;
     private boolean isRecordingMic = false;
+    private boolean uiReady = false;
+    private JSONObject pendingVideoPayload = null;
 
     private volatile boolean canJsHandleBack = false;
     private String lastPackId = "";
@@ -119,7 +124,7 @@ public class MainActivity extends Activity {
         settings.setAllowContentAccess(true);
         settings.setCacheMode(WebSettings.LOAD_NO_CACHE);
         settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
-        settings.setUserAgentString(settings.getUserAgentString() + " ZapStickerSomApp/3.0.1");
+        settings.setUserAgentString(settings.getUserAgentString() + " ZapStickerSomApp/3.1.0");
 
         webView.addJavascriptInterface(new AndroidStickerBridge(), "AndroidStickerBridge");
 
@@ -153,6 +158,14 @@ public class MainActivity extends Activity {
         });
 
         webView.loadUrl(APP_URL);
+        handleIncomingShareIntent(getIntent());
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        handleIncomingShareIntent(intent);
     }
 
     private File getWorkDir() {
@@ -254,60 +267,28 @@ public class MainActivity extends Activity {
                     String startStr = spec.substring(0, dashIdx).trim();
                     String endStr = spec.substring(dashIdx + 1).trim();
                     long start = startStr.isEmpty() ? 0L : Long.parseLong(startStr);
-                    long end = endStr.isEmpty() ? fileLen - 1L : Long.parseLong(endStr);
+                    long end = endStr.isEmpty() ? (fileLen - 1L) : Long.parseLong(endStr);
                     if (start < 0) start = 0;
                     if (end >= fileLen) end = fileLen - 1L;
-                    if (start > end || start >= fileLen) {
+                    if (fileLen <= 0 || start > end || start >= fileLen) {
                         respHeaders.put("Content-Range", "bytes */" + fileLen);
                         return new WebResourceResponse("text/plain", "UTF-8", 416, "Range Not Satisfiable", respHeaders,
                                 new ByteArrayInputStream(new byte[0]));
                     }
-                    long contentLen = end - start + 1L;
+                    // Chromium's C++ AndroidStreamReaderURLLoader parses the Range request header itself,
+                    // calls InputStream.skip(start) itself, and injects Content-Length itself (crbug.com/40739128).
+                    // Passing an un-skipped FileInputStream without a duplicate Content-Length header prevents
+                    // the 1-second video freeze and ERR_RESPONSE_HEADERS_MULTIPLE_CONTENT_LENGTH on seeks!
                     FileInputStream fis = new FileInputStream(file);
-                    long skipped = 0;
-                    while (skipped < start) {
-                        long s = fis.skip(start - skipped);
-                        if (s <= 0) break;
-                        skipped += s;
-                    }
-                    InputStream bounded = new BoundedInputStream(fis, contentLen);
-                    respHeaders.put("Content-Length", String.valueOf(contentLen));
                     respHeaders.put("Content-Range", "bytes " + start + "-" + end + "/" + fileLen);
-                    return new WebResourceResponse(mime, null, 206, "Partial Content", respHeaders, bounded);
+                    return new WebResourceResponse(mime, null, 206, "Partial Content", respHeaders, fis);
                 }
             }
 
             FileInputStream fis = new FileInputStream(file);
-            respHeaders.put("Content-Length", String.valueOf(fileLen));
             return new WebResourceResponse(mime, null, 200, "OK", respHeaders, fis);
         } catch (Exception e) {
             return notFoundResponse();
-        }
-    }
-
-    private static final class BoundedInputStream extends FilterInputStream {
-        private long remaining;
-
-        BoundedInputStream(InputStream in, long limit) {
-            super(in);
-            this.remaining = limit;
-        }
-
-        @Override
-        public int read() throws IOException {
-            if (remaining <= 0) return -1;
-            int b = super.read();
-            if (b >= 0) remaining--;
-            return b;
-        }
-
-        @Override
-        public int read(byte[] b, int off, int len) throws IOException {
-            if (remaining <= 0) return -1;
-            int toRead = (int) Math.min(len, remaining);
-            int n = super.read(b, off, toRead);
-            if (n > 0) remaining -= n;
-            return n;
         }
     }
 
@@ -374,7 +355,83 @@ public class MainActivity extends Activity {
         return fallback;
     }
 
-    private void prepareVideoAndEmit(File videoFile, String title) {
+    @SuppressWarnings("deprecation")
+    private Uri extractSharedVideoUri(Intent intent) {
+        if (intent == null || intent.getBooleanExtra("__zap_handled", false)) return null;
+        String action = intent.getAction();
+        if (Intent.ACTION_SEND.equals(action)) {
+            Uri stream = intent.getParcelableExtra(Intent.EXTRA_STREAM);
+            if (stream != null) return stream;
+            ClipData clip = intent.getClipData();
+            if (clip != null && clip.getItemCount() > 0 && clip.getItemAt(0).getUri() != null) {
+                return clip.getItemAt(0).getUri();
+            }
+            return intent.getData();
+        }
+        if (Intent.ACTION_SEND_MULTIPLE.equals(action)) {
+            ArrayList<Uri> list = intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM);
+            if (list != null && !list.isEmpty() && list.get(0) != null) {
+                return list.get(0);
+            }
+            ClipData clip = intent.getClipData();
+            if (clip != null && clip.getItemCount() > 0 && clip.getItemAt(0).getUri() != null) {
+                return clip.getItemAt(0).getUri();
+            }
+        }
+        if (Intent.ACTION_VIEW.equals(action)) {
+            if (intent.getData() != null) return intent.getData();
+            ClipData clip = intent.getClipData();
+            if (clip != null && clip.getItemCount() > 0) {
+                return clip.getItemAt(0).getUri();
+            }
+        }
+        return null;
+    }
+
+    private void handleIncomingShareIntent(Intent intent) {
+        final Uri uri = extractSharedVideoUri(intent);
+        if (uri == null) return;
+        intent.putExtra("__zap_handled", true);
+
+        synchronized (pendingVideoLock) {
+            if (uiReady) {
+                emitJs("window.__onSharedVideoLoading && window.__onSharedVideoLoading();");
+            }
+        }
+
+        executor.execute(() -> {
+            try {
+                String title = queryDisplayName(uri, "Vídeo recebido");
+                File outVideo = new File(getWorkDir(), "input_video.mp4");
+                copyUriToFile(uri, outVideo);
+                //noinspection ResultOfMethodCallIgnored
+                new File(getWorkDir(), "custom_audio.m4a").delete();
+                prepareVideoAndEmit(outVideo, title, true);
+            } catch (Exception e) {
+                try {
+                    JSONObject err = new JSONObject();
+                    err.put("ok", false);
+                    err.put("error", e.getMessage() != null ? e.getMessage() : "Não foi possível abrir o vídeo compartilhado.");
+                    deliverVideoReadyPayload(err);
+                } catch (Exception ignored) {}
+            }
+        });
+    }
+
+    private void deliverVideoReadyPayload(JSONObject payload) {
+        boolean emitNow;
+        synchronized (pendingVideoLock) {
+            emitNow = uiReady;
+            if (!emitNow) {
+                pendingVideoPayload = payload;
+            }
+        }
+        if (emitNow) {
+            emitJs("window.__onLocalVideoReady && window.__onLocalVideoReady(" + payload.toString() + ");");
+        }
+    }
+
+    private void prepareVideoAndEmit(File videoFile, String title, boolean fromShare) {
         try {
             LocalStickerEngine.VideoMeta meta = LocalStickerEngine.probeVideo(videoFile);
             File filmstrip = new File(getWorkDir(), "filmstrip.jpg");
@@ -385,18 +442,20 @@ public class MainActivity extends Activity {
             o.put("ok", true);
             o.put("videoUrl", APP_ORIGIN + "/local-work/" + videoFile.getName() + "?t=" + stamp);
             o.put("filmstripUrl", hasStrip ? APP_ORIGIN + "/local-work/filmstrip.jpg?t=" + stamp : JSONObject.NULL);
+            o.put("fileBytes", videoFile.length());
+            o.put("shared", fromShare);
             o.put("duration", Math.round(meta.durationSec * 100.0) / 100.0);
             o.put("width", meta.width);
             o.put("height", meta.height);
             o.put("hasAudio", meta.hasAudio);
             o.put("title", title);
-            emitJs("window.__onLocalVideoReady && window.__onLocalVideoReady(" + o.toString() + ");");
+            deliverVideoReadyPayload(o);
         } catch (Exception e) {
             try {
                 JSONObject err = new JSONObject();
                 err.put("ok", false);
                 err.put("error", e.getMessage() != null ? e.getMessage() : "Erro ao ler o vídeo selecionado.");
-                emitJs("window.__onLocalVideoReady && window.__onLocalVideoReady(" + err.toString() + ");");
+                deliverVideoReadyPayload(err);
             } catch (Exception ignored) {}
         }
     }
@@ -416,13 +475,13 @@ public class MainActivity extends Activity {
                         // Clear previous custom audio when choosing a new video
                         //noinspection ResultOfMethodCallIgnored
                         new File(getWorkDir(), "custom_audio.m4a").delete();
-                        prepareVideoAndEmit(outVideo, title);
+                        prepareVideoAndEmit(outVideo, title, false);
                     } catch (Exception e) {
                         try {
                             JSONObject err = new JSONObject();
                             err.put("ok", false);
                             err.put("error", e.getMessage() != null ? e.getMessage() : "Falha ao abrir vídeo.");
-                            emitJs("window.__onLocalVideoReady && window.__onLocalVideoReady(" + err.toString() + ");");
+                            deliverVideoReadyPayload(err);
                         } catch (Exception ignored) {}
                     }
                 });
@@ -615,6 +674,19 @@ public class MainActivity extends Activity {
         public boolean isNativeApp() { return true; }
 
         @JavascriptInterface
+        public void notifyUiReady() {
+            JSONObject pending;
+            synchronized (pendingVideoLock) {
+                uiReady = true;
+                pending = pendingVideoPayload;
+                pendingVideoPayload = null;
+            }
+            if (pending != null) {
+                emitJs("window.__onLocalVideoReady && window.__onLocalVideoReady(" + pending.toString() + ");");
+            }
+        }
+
+        @JavascriptInterface
         public void setCanHandleBack(boolean canHandle) { canJsHandleBack = canHandle; }
 
         @JavascriptInterface
@@ -670,13 +742,13 @@ public class MainActivity extends Activity {
                     }
                     //noinspection ResultOfMethodCallIgnored
                     new File(getWorkDir(), "custom_audio.m4a").delete();
-                    prepareVideoAndEmit(outVideo, "Exemplo");
+                    prepareVideoAndEmit(outVideo, "Exemplo", false);
                 } catch (Exception e) {
                     try {
                         JSONObject err = new JSONObject();
                         err.put("ok", false);
                         err.put("error", "Falha ao abrir vídeo exemplo offline.");
-                        emitJs("window.__onLocalVideoReady && window.__onLocalVideoReady(" + err.toString() + ");");
+                        deliverVideoReadyPayload(err);
                     } catch (Exception ignored) {}
                 }
             });
@@ -780,7 +852,7 @@ public class MainActivity extends Activity {
                 for (StickerStore.PackRecord p : allPacks) totalStickers += p.userStickers.size();
 
                 JSONObject o = new JSONObject();
-                o.put("appVersion", "3.0.1");
+                o.put("appVersion", "3.1.0");
                 o.put("offlineEngine", true);
                 o.put("whatsappInstalled", hasConsumer || hasSmb);
                 o.put("whatsappConsumer", hasConsumer);
